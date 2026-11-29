@@ -2,6 +2,7 @@ use std::f32::consts::TAU;
 
 use bevy::{
     asset::RenderAssetUsages,
+    image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     light::NotShadowCaster,
     mesh::{Indices, PrimitiveTopology},
     pbr::StandardMaterial,
@@ -14,6 +15,10 @@ use bevy_shader_kit::{
     WetSandMaterial, fft_derivatives_image, fft_displacement_image, fft_placeholder_image,
     shore_factor, shore_vert_damp, spawn_fft_bake,
 };
+
+pub mod flood;
+
+pub use flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams};
 
 pub trait SeaBed {
     fn ground_height(&self, x: f32, z: f32) -> f32;
@@ -176,6 +181,16 @@ impl SeaState {
         };
         let trough_floor = -(shore.rest_depth - TROUGH_CLEARANCE).max(0.0);
         self.sea_level + swell.max(trough_floor)
+    }
+
+    pub fn swell_displacement_at(
+        &self,
+        bed: &dyn SeaBed,
+        x: f32,
+        z: f32,
+        time: f32,
+    ) -> f32 {
+        self.shore_surface_height_at(bed, x, z, time) - self.sea_level
     }
 
     pub fn flooded_surface_height_at(
@@ -375,6 +390,67 @@ fn empty_sdf_image(images: &mut Assets<Image>) -> Handle<Image> {
     ))
 }
 
+fn terrain_sampler() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        address_mode_w: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Nearest,
+        min_filter: ImageFilterMode::Nearest,
+        mipmap_filter: ImageFilterMode::Nearest,
+        ..default()
+    })
+}
+
+fn placeholder_terrain_image(images: &mut Assets<Image>) -> Handle<Image> {
+    let mut image = Image::new(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        (-1.0e4f32).to_le_bytes().to_vec(),
+        TextureFormat::R32Float,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = terrain_sampler();
+    images.add(image)
+}
+
+pub fn scalar_field_image(resolution: UVec2, values: &[f32]) -> Image {
+    let data: Vec<u8> = values.iter().flat_map(|value| value.to_le_bytes()).collect();
+    let mut image = Image::new(
+        Extent3d {
+            width: resolution.x,
+            height: resolution.y,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::R32Float,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = terrain_sampler();
+    image
+}
+
+pub fn flood_placeholder_image(images: &mut Assets<Image>) -> Handle<Image> {
+    let mut image = Image::new(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        1.0f32.to_le_bytes().to_vec(),
+        TextureFormat::R32Float,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = terrain_sampler();
+    images.add(image)
+}
+
 fn ring_step(ring: u32) -> f32 {
     CLIPMAP_BASE_STEP * (1u32 << ring) as f32
 }
@@ -531,7 +607,7 @@ fn setup_water_surface(
             perceptual_roughness: 0.04,
             reflectance: 0.35,
             thickness: 0.1,
-            attenuation_distance: 2.5,
+            attenuation_distance: 6.0,
             attenuation_color: Color::srgb(0.2, 0.7, 0.5),
             ..default()
         },
@@ -550,6 +626,8 @@ fn setup_water_surface(
                 Vec3::splat(2.0),
             ),
             body_sdf: empty_sdf_image(&mut images),
+            terrain_height: placeholder_terrain_image(&mut images),
+            flood_depth: flood_placeholder_image(&mut images),
             swell_displacement: placeholder.clone(),
             swell_derivatives: placeholder.clone(),
             chop_displacement: placeholder.clone(),
@@ -591,13 +669,26 @@ fn poll_fft_bake(
     let baked = match receiver.receiver.lock() {
         Ok(guard) => match guard.try_recv() {
             Ok(baked) => Some(baked),
-            Err(_) => None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                error!("FFT bake thread ended without a result; the surface stays on swell fallback");
+                commands.remove_resource::<FftBakeReceiver>();
+                return;
+            }
         },
-        Err(_) => None,
+        Err(_) => {
+            error!("FFT bake receiver lock poisoned; the surface stays on swell fallback");
+            commands.remove_resource::<FftBakeReceiver>();
+            return;
+        }
     };
     let Some((swell, chop)) = baked else {
         return;
     };
+    info!(
+        "FFT bake ready: swell {}x{}x{} frames, chop {}x{}x{} frames",
+        swell.resolution, swell.frames, swell.mip_levels, chop.resolution, chop.frames, chop.mip_levels
+    );
     let swell_displacement_image = fft_displacement_image(&swell);
     let swell_derivatives_image = fft_derivatives_image(&swell);
     let chop_displacement_image = fft_displacement_image(&chop);
