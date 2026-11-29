@@ -1323,6 +1323,39 @@ mod tests {
     }
 
     #[test]
+    fn fft_troughs_never_dip_below_a_shelving_shore() {
+        let mut config = FftBandConfig::SWELL;
+        config.frames = 8;
+        config.resolution = 64;
+        let band = bake_band(&config);
+        let sea = SeaState {
+            sea_level: 0.0,
+            swell_strength: 1.0,
+            fft_swell: Some(band.swell_field.clone()),
+            ..default()
+        };
+        let mut deepest_swell = 0.0f32;
+        for step in 0..16 {
+            let time = step as f32 * 0.4;
+            for depth_step in 0..17 {
+                let depth = depth_step as f32 * 0.25;
+                let ground = -depth;
+                let shore = FlatShore::new(ground, ground);
+                let height = sea.shore_surface_height_at(&shore, 2.0, -3.0, time);
+                assert!(
+                    height >= ground - 1.0e-3,
+                    "trough {height} dipped below ground {ground} at rest depth {depth}"
+                );
+                deepest_swell = deepest_swell.max((height - ground).abs());
+            }
+        }
+        assert!(
+            deepest_swell > 0.05,
+            "the meter-scale swell went missing at the shore ({deepest_swell})"
+        );
+    }
+
+    #[test]
     fn fft_strengths_reach_the_material() {
         let mut materials = Assets::<WaterMaterial>::default();
         let handle = materials.add(WaterMaterial {
