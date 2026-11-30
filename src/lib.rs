@@ -53,6 +53,10 @@ pub struct SeaState {
     pub sea_level: f32,
     pub level_rate: f32,
     pub wetness_height: f32,
+    pub swell_gain: f32,
+    pub chop_gain: f32,
+    pub storm_surge: f32,
+    pub storm_surge_rate: f32,
     pub swells: SwellSet,
     pub optics: WaterOptics,
     pub detail: WaterDetail,
@@ -66,23 +70,7 @@ pub struct SeaState {
     pub swell_strength: f32,
     pub chop_strength: f32,
     pub fft_swell: Option<FftSwellField>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WeatherPreset {
-    Calm,
-    Moderate,
-    Storm,
-}
-
-impl WeatherPreset {
-    pub fn energy(self) -> f32 {
-        match self {
-            WeatherPreset::Calm => 0.0,
-            WeatherPreset::Moderate => 0.5,
-            WeatherPreset::Storm => 1.0,
-        }
-    }
+    pub fft_chop: Option<FftSwellField>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,15 +88,25 @@ impl DyeBand {
     }
 }
 
+const MODERATE_SWELL: f32 = 0.50;
+const MODERATE_CHOP: f32 = 0.70;
+const STORM_SWELL: f32 = 1.60;
+const STORM_CHOP: f32 = 1.40;
+
 pub fn weather_strengths(energy: f32) -> (f32, f32) {
     let energy = energy.clamp(0.0, 1.0);
     if energy <= 0.5 {
         let t = energy / 0.5;
-        (mix(0.10, 0.50, t), mix(0.25, 0.70, t))
+        (mix(0.10, MODERATE_SWELL, t), mix(0.25, MODERATE_CHOP, t))
     } else {
         let t = (energy - 0.5) / 0.5;
-        (mix(0.50, 1.20, t), mix(0.70, 1.00, t))
+        (mix(MODERATE_SWELL, STORM_SWELL, t), mix(MODERATE_CHOP, STORM_CHOP, t))
     }
+}
+
+pub fn weather_gains(severity: f32) -> (f32, f32) {
+    let (swell, chop) = weather_strengths(severity);
+    (swell / MODERATE_SWELL, chop / MODERATE_CHOP)
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
@@ -125,6 +123,10 @@ impl Default for SeaState {
             sea_level: -0.1,
             level_rate: 0.0,
             wetness_height: f32::MIN,
+            swell_gain: 1.0,
+            chop_gain: 1.0,
+            storm_surge: 0.0,
+            storm_surge_rate: 0.0,
             swells: SWELLS,
             optics: WaterOptics::default(),
             detail: WaterDetail::default(),
@@ -135,9 +137,10 @@ impl Default for SeaState {
             swells_enabled: true,
             wetness_enabled: true,
             fft_enabled: true,
-            swell_strength: 0.5,
-            chop_strength: 0.7,
+            swell_strength: MODERATE_SWELL,
+            chop_strength: MODERATE_CHOP,
             fft_swell: None,
+            fft_chop: None,
         }
     }
 }
@@ -153,18 +156,30 @@ impl SeaState {
 
     pub fn effective_fft_strengths(&self) -> (f32, f32) {
         if self.fft_enabled && self.swells_enabled {
-            (self.swell_strength, self.chop_strength)
+            (
+                self.swell_strength * self.swell_gain,
+                self.chop_strength * self.chop_gain,
+            )
         } else {
             (0.0, 0.0)
         }
     }
 
-    pub fn fft_swell_height_at(&self, x: f32, z: f32, time: f32) -> Option<f32> {
+    pub fn effective_wave_energy(&self) -> f32 {
+        (self.wave_energy * self.swell_gain).clamp(0.0, 1.0)
+    }
+
+    pub fn fft_wave_height_at(&self, x: f32, z: f32, time: f32) -> Option<f32> {
         if !self.fft_enabled || !self.swells_enabled {
             return None;
         }
-        let field = self.fft_swell.as_ref()?;
-        Some(field.height_at(x, z, time) * self.swell_strength)
+        let swell = self.fft_swell.as_ref()?;
+        let (swell_gain, chop_gain) = self.effective_fft_strengths();
+        let mut height = swell.height_at(x, z, time) * swell_gain;
+        if let Some(chop) = self.fft_chop.as_ref() {
+            height += chop.height_at(x, z, time) * chop_gain;
+        }
+        Some(height)
     }
 
     pub fn shore_surface_height_at(
@@ -175,7 +190,7 @@ impl SeaState {
         time: f32,
     ) -> f32 {
         let shore = shore_context(bed, self, x, z);
-        let swell = match self.fft_swell_height_at(x, z, time) {
+        let swell = match self.fft_wave_height_at(x, z, time) {
             Some(height) => height * shore_vert_damp(shore.rest_depth),
             None => self.effective_swells().height_at_shored(x, z, time, shore),
         };
@@ -207,17 +222,27 @@ impl SeaState {
         }
     }
 
+    fn fft_crest_span(&self) -> Option<f32> {
+        let swell = self.fft_swell.as_ref()?;
+        let (swell_gain, chop_gain) = self.effective_fft_strengths();
+        let mut span = swell.crest_span * swell_gain.max(0.0);
+        if let Some(chop) = self.fft_chop.as_ref() {
+            span += chop.crest_span * chop_gain.max(0.0);
+        }
+        Some(span)
+    }
+
     fn max_crest_height(&self) -> f32 {
-        if let Some(field) = self.fft_swell.as_ref() {
-            if self.fft_enabled && self.swells_enabled {
-                return field.crest_span * self.swell_strength.max(0.0) + COAST_SPAN_FLOOR;
+        if self.fft_enabled && self.swells_enabled {
+            if let Some(span) = self.fft_crest_span() {
+                return span + COAST_SPAN_FLOOR;
             }
         }
         let span = self
             .effective_swells()
             .amplitude_span()
             .max(COAST_SPAN_FLOOR);
-        span * COAST_SHOAL_MAX * (0.5 + self.wave_energy)
+        span * COAST_SHOAL_MAX * (0.5 + self.effective_wave_energy())
     }
 
     pub fn set_base_level(&mut self, height: f32) -> String {
@@ -247,14 +272,6 @@ impl SeaState {
             DyeBand::Deep => self.dye.deep = color,
         }
         format!("Water {}: {color:?}", band.name())
-    }
-
-    pub fn apply_weather(&mut self, preset: WeatherPreset) -> String {
-        self.wave_energy = preset.energy();
-        let (swell, chop) = weather_strengths(preset.energy());
-        self.swell_strength = swell;
-        self.chop_strength = chop;
-        format!("Weather: {preset:?} (swell {swell:.2}, chop {chop:.2})")
     }
 
     pub fn set_swell_strength(&mut self, strength: f32) -> String {
@@ -295,6 +312,7 @@ const CLIPMAP_SNAP: f32 = 2.0;
 const CLIPMAP_HOLE: u32 = CLIPMAP_RING_CELLS / 4;
 const EMPTY_SDF: f32 = 1.0e6;
 const SWASH_RUNUP: f32 = 0.15;
+const SURGE_TIDE_INTERACTION: f32 = 0.5;
 const TROUGH_CLEARANCE: f32 = 0.03;
 const WETNESS_DECAY: f32 = 0.01;
 const COAST_SPAN_FLOOR: f32 = 0.05;
@@ -368,7 +386,7 @@ fn shore_context(bed: &dyn SeaBed, sea: &SeaState, x: f32, z: f32) -> ShoreConte
             Vec2::ZERO
         },
         shore_factor: shore_factor(rest_depth),
-        energy: sea.wave_energy,
+        energy: sea.effective_wave_energy(),
     }
 }
 
@@ -705,19 +723,33 @@ fn poll_fft_bake(
         textures.chop_derivatives = chop_derivatives;
     }
     sea_state.fft_swell = Some(swell.swell_field);
+    sea_state.fft_chop = Some(chop.swell_field);
     commands.remove_resource::<FftBakeReceiver>();
 }
 
+fn sea_level_at(sea: &SeaState, tide_phase: Option<f32>) -> (f32, f32) {
+    let phase = tide_phase.unwrap_or(0.0);
+    let (tide, tide_rate) = match tide_phase {
+        Some(phase) => (
+            sea.tide_amplitude * phase.sin(),
+            sea.tide_amplitude * (TAU / sea.tide_period) * phase.cos(),
+        ),
+        None => (0.0, 0.0),
+    };
+    let surge_rise = 1.0 + SURGE_TIDE_INTERACTION * phase.sin();
+    (
+        sea.base_level + tide + sea.storm_surge * surge_rise,
+        tide_rate + sea.storm_surge_rate * surge_rise,
+    )
+}
+
 fn drive_sea_level(time: Res<Time>, mut sea_state: ResMut<SeaState>) {
-    if sea_state.tides_enabled {
-        let phase = TAU * time.elapsed_secs() / sea_state.tide_period;
-        sea_state.sea_level = sea_state.base_level + sea_state.tide_amplitude * phase.sin();
-        sea_state.level_rate =
-            sea_state.tide_amplitude * (TAU / sea_state.tide_period) * phase.cos();
-    } else {
-        sea_state.sea_level = sea_state.base_level;
-        sea_state.level_rate = 0.0;
-    }
+    let phase = sea_state
+        .tides_enabled
+        .then_some(TAU * time.elapsed_secs() / sea_state.tide_period);
+    let (level, rate) = sea_level_at(&sea_state, phase);
+    sea_state.sea_level = level;
+    sea_state.level_rate = rate;
     let wet_target = sea_state.sea_level + SWASH_RUNUP;
     sea_state.wetness_height =
         wet_target.max(sea_state.wetness_height - WETNESS_DECAY * time.delta_secs());
@@ -765,7 +797,7 @@ fn sync_water_params(
     let mut params = material.extension.params;
     params.time = time.elapsed_secs();
     params.water_height = sea_state.sea_level;
-    params.wave_energy = sea_state.wave_energy;
+    params.wave_energy = sea_state.effective_wave_energy();
     params.refraction = sea_state.refraction;
     params.optics = sea_state.optics;
     material.extension.params = params;
@@ -778,7 +810,8 @@ fn sync_water_params(
     let mut fft_params = material.extension.fft_params;
     fft_params.swell_strength = swell_strength;
     fft_params.chop_strength = chop_strength;
-    fft_params.whitecap_gain = WHITECAP_BASE + WHITECAP_ENERGY * sea_state.wave_energy;
+    fft_params.whitecap_gain =
+        WHITECAP_BASE + WHITECAP_ENERGY * sea_state.effective_wave_energy();
     material.extension.fft_params = fft_params;
     if let Some(textures) = fft_textures {
         if textures.ready {
@@ -1241,12 +1274,12 @@ mod tests {
 
     #[test]
     fn weather_presets_land_on_their_marks() {
-        let calm = weather_strengths(WeatherPreset::Calm.energy());
-        let moderate = weather_strengths(WeatherPreset::Moderate.energy());
-        let storm = weather_strengths(WeatherPreset::Storm.energy());
+        let calm = weather_strengths(0.0);
+        let moderate = weather_strengths(0.5);
+        let storm = weather_strengths(1.0);
         assert!((calm.0 - 0.10).abs() < 1e-5 && (calm.1 - 0.25).abs() < 1e-5);
         assert!((moderate.0 - 0.50).abs() < 1e-5 && (moderate.1 - 0.70).abs() < 1e-5);
-        assert!((storm.0 - 1.20).abs() < 1e-5 && (storm.1 - 1.00).abs() < 1e-5);
+        assert!((storm.0 - STORM_SWELL).abs() < 1e-5 && (storm.1 - STORM_CHOP).abs() < 1e-5);
         for step in 0..10 {
             let lower = weather_strengths(step as f32 * 0.1);
             let upper = weather_strengths(step as f32 * 0.1 + 0.1);
@@ -1255,12 +1288,72 @@ mod tests {
     }
 
     #[test]
-    fn the_weather_preset_blends_the_bands() {
-        let mut sea = SeaState::default();
-        sea.apply_weather(WeatherPreset::Storm);
-        assert_eq!(sea.wave_energy, 1.0);
-        assert!((sea.swell_strength - 1.2).abs() < 1e-5);
-        assert!((sea.chop_strength - 1.0).abs() < 1e-5);
+    fn settled_weather_leaves_the_sea_as_it_found_it() {
+        let (swell, chop) = weather_gains(0.5);
+        assert!(
+            (swell - 1.0).abs() < 1e-5 && (chop - 1.0).abs() < 1e-5,
+            "moderate weather is what the default sea already shows"
+        );
+        let sea = SeaState::default();
+        assert_eq!(sea.effective_wave_energy(), sea.wave_energy);
+    }
+
+    #[test]
+    fn a_storm_raises_every_wave_measure_at_once() {
+        let (swell_gain, chop_gain) = weather_gains(1.0);
+        let sea = SeaState {
+            swell_gain,
+            chop_gain,
+            ..default()
+        };
+        let (swell, chop) = sea.effective_fft_strengths();
+        assert!(
+            (swell - STORM_SWELL).abs() < 1e-5,
+            "the swell grows to the storm strength"
+        );
+        assert!(
+            (chop - STORM_CHOP).abs() < 1e-5,
+            "and the chop grows with it"
+        );
+        let energy = sea.effective_wave_energy();
+        assert!(
+            sea.wave_energy < energy && energy <= 1.0,
+            "whitecaps follow the swell, capped at full energy"
+        );
+    }
+
+    fn surge_sea() -> SeaState {
+        SeaState {
+            base_level: -0.1,
+            tide_amplitude: 0.6,
+            storm_surge: 0.4,
+            storm_surge_rate: 0.01,
+            ..default()
+        }
+    }
+
+    #[test]
+    fn a_storm_surge_piles_the_water_above_the_tide() {
+        let (level, rate) = sea_level_at(&surge_sea(), None);
+        assert!(
+            (level - 0.3).abs() < 1e-5,
+            "with no tide the surge is a plain lift, got {level}"
+        );
+        assert!(
+            (rate - 0.01).abs() < 1e-5,
+            "a rising surge still drives the currents, got {rate}"
+        );
+    }
+
+    #[test]
+    fn the_surge_rides_highest_on_the_high_tide() {
+        let sea = surge_sea();
+        let high = sea_level_at(&sea, Some(TAU / 4.0)).0 - (sea.base_level + sea.tide_amplitude);
+        let low = sea_level_at(&sea, Some(3.0 * TAU / 4.0)).0 - (sea.base_level - sea.tide_amplitude);
+        assert!(
+            (high - 0.6).abs() < 1e-5 && (low - 0.2).abs() < 1e-5,
+            "the same wind lifts far more water on a high tide, got {high} against {low}"
+        );
     }
 
     #[test]
@@ -1279,7 +1372,7 @@ mod tests {
             ..default()
         };
         assert_eq!(sea.effective_fft_strengths(), (0.0, 0.0));
-        assert!(sea.fft_swell_height_at(2.0, 3.0, 1.0).is_none());
+        assert!(sea.fft_wave_height_at(2.0, 3.0, 1.0).is_none());
     }
 
     #[test]
@@ -1320,6 +1413,56 @@ mod tests {
         let start = sea.shore_surface_height_at(&shore, 3.0, -4.0, 0.0);
         let looped = sea.shore_surface_height_at(&shore, 3.0, -4.0, band.loop_period);
         assert!((start - looped).abs() < 1e-4, "the loop must close at the shore too");
+    }
+
+    fn band_field(min_wavelength: f32, max_wavelength: f32, seed: u32) -> FftSwellField {
+        bake_band(&FftBandConfig {
+            tile_size: 24.0,
+            resolution: 32,
+            frames: 4,
+            loop_period: 4.0,
+            wind_speed: 10.0,
+            wind_direction: Vec2::X,
+            fetch: 100.0,
+            directional_spread: 4.0,
+            min_wavelength,
+            max_wavelength,
+            choppiness: 1.0,
+            amplitude: 1.0,
+            seed,
+        })
+        .swell_field
+    }
+
+    #[test]
+    fn chop_roughens_the_surface_a_hull_reads() {
+        let long = band_field(12.0, 24.0, 7);
+        let swell_only = SeaState {
+            swell_strength: 1.0,
+            fft_swell: Some(long.clone()),
+            ..default()
+        };
+        let with_chop = SeaState {
+            swell_strength: 1.0,
+            chop_strength: 1.0,
+            fft_swell: Some(long),
+            fft_chop: Some(band_field(2.0, 6.0, 21)),
+            ..default()
+        };
+        let roughness = |sea: &SeaState| {
+            let mut total = 0.0;
+            for step in 0..24 {
+                let x = step as f32 * 1.7;
+                let here = sea.fft_wave_height_at(x, x * 0.5, 0.4).unwrap();
+                let beside = sea.fft_wave_height_at(x + 1.0, x * 0.5, 0.4).unwrap();
+                total += (beside - here).abs();
+            }
+            total
+        };
+        assert!(
+            roughness(&with_chop) > roughness(&swell_only),
+            "a hull must feel the short waves, not only the swell"
+        );
     }
 
     #[test]
