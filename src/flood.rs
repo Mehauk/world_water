@@ -12,6 +12,24 @@ const GRAVITY: f32 = 9.81;
 const MAX_STEP: f32 = 0.1;
 const PROBE_SLACK: f32 = 0.01;
 
+const CREEP_FILM: f32 = 0.005;
+const CREEP_RATE: f32 = 0.006;
+const CREEP_GATE: f32 = 0.3;
+const FRONT_EVA: f32 = 0.25;
+const SOAK_RATE: f32 = 0.2;
+const SOIL_DRY_RATE: f32 = 1.0 / 45.0;
+
+const NEIGHBOURS: [(i32, i32); 8] = [
+    (1, 0),
+    (-1, 0),
+    (0, 1),
+    (0, -1),
+    (1, 1),
+    (-1, 1),
+    (1, -1),
+    (-1, -1),
+];
+
 const EAST: usize = 0;
 const WEST: usize = 1;
 const SOUTH: usize = 2;
@@ -54,6 +72,7 @@ pub struct FloodField {
     ocean: Vec<bool>,
     sea: Vec<bool>,
     wet: Vec<bool>,
+    soil: Vec<f32>,
     flux: Vec<[f32; PIPES]>,
     probed: f32,
 }
@@ -72,6 +91,7 @@ impl Default for FloodField {
             ocean: Vec::new(),
             sea: Vec::new(),
             wet: Vec::new(),
+            soil: Vec::new(),
             flux: Vec::new(),
             probed: f32::NEG_INFINITY,
         }
@@ -107,6 +127,7 @@ impl FloodField {
             ocean: vec![false; count],
             sea: vec![false; count],
             wet: vec![false; count],
+            soil: vec![0.0; count],
             flux: vec![[0.0; PIPES]; count],
             probed: f32::NEG_INFINITY,
         }
@@ -114,6 +135,10 @@ impl FloodField {
 
     pub fn depths(&self) -> &[f32] {
         &self.depths
+    }
+
+    pub fn wetness(&self) -> &[f32] {
+        &self.soil
     }
 
     pub fn render_depths(&self) -> Vec<f32> {
@@ -147,6 +172,7 @@ impl FloodField {
                 0.0
             };
             self.wet[index] = false;
+            self.soil[index] = if self.ocean[index] { 1.0 } else { 0.0 };
             self.flux[index] = [0.0; PIPES];
         }
     }
@@ -161,7 +187,20 @@ impl FloodField {
         }
         self.hold_to_tide(sea_level, dt);
         self.pour_pipes(dt);
+        self.creep(dt);
         self.bake_off(dt);
+    }
+
+    pub fn rain(&mut self, rate: f32, dt: f32) {
+        if self.depths.is_empty() || rate <= 0.0 || dt <= 0.0 {
+            return;
+        }
+        let added = rate * dt;
+        for index in 0..self.depths.len() {
+            if !self.ocean[index] {
+                self.depths[index] += added;
+            }
+        }
     }
 
     pub fn pour_at(&mut self, x: f32, z: f32, depth: f32) {
@@ -279,6 +318,7 @@ impl FloodField {
                 continue;
             }
             self.ocean[index] = true;
+            self.soil[index] = 1.0;
             self.depths[index] = approach(self.depths[index], sea_level - self.ground[index], rise);
         }
     }
@@ -385,6 +425,63 @@ impl FloodField {
         self.ground[index] + self.depths[index]
     }
 
+    fn creep(&mut self, dt: f32) {
+        let width = self.resolution.x as usize;
+        let height = self.resolution.y as usize;
+        for iz in 0..height {
+            for ix in 0..width {
+                let here = iz * width + ix;
+                if self.ocean[here] {
+                    continue;
+                }
+                let depth = self.depths[here];
+                if depth <= CREEP_FILM || (self.delta[here] <= 0.0 && depth <= FLOOD_DRY_DEPTH) {
+                    continue;
+                }
+                let surface = self.surface(here);
+                let mut moves: [(usize, f32); 8] = [(0, 0.0); 8];
+                let mut count = 0;
+                let mut out = 0.0;
+                for (dir, (dx, dz)) in NEIGHBOURS.iter().enumerate() {
+                    let nx = ix as i32 + dx;
+                    let nz = iz as i32 + dz;
+                    if nx < 0 || nz < 0 || nx >= width as i32 || nz >= height as i32 {
+                        continue;
+                    }
+                    let there = nz as usize * width + nx as usize;
+                    if self.ocean[there] || self.depths[there] >= FLOOD_DRY_DEPTH {
+                        continue;
+                    }
+                    if self.surface(there) > surface {
+                        continue;
+                    }
+                    let chance = jitter(ix, iz, dir);
+                    if chance < CREEP_GATE {
+                        continue;
+                    }
+                    let amount = CREEP_RATE * dt * (0.5 + chance);
+                    moves[count] = (there, amount);
+                    count += 1;
+                    out += amount;
+                }
+                if out <= 0.0 {
+                    continue;
+                }
+                if out > depth {
+                    let share = depth / out;
+                    for entry in &mut moves[..count] {
+                        entry.1 *= share;
+                    }
+                    out = depth;
+                }
+                self.delta[here] -= out;
+                for (there, amount) in moves[..count].iter() {
+                    self.delta[*there] += amount;
+                }
+            }
+        }
+    }
+
     fn bake_off(&mut self, dt: f32) {
         let evaporation = self.params.evaporation;
         let scale = self.params.depth_scale;
@@ -395,7 +492,11 @@ impl FloodField {
             }
             let mut depth = (self.depths[index] + self.delta[index]).max(0.0);
             if depth > 0.0 {
-                depth -= evaporation * dt / (1.0 + depth / scale);
+                let mut loss = evaporation * dt / (1.0 + depth / scale);
+                if self.delta[index] > 0.0 {
+                    loss *= FRONT_EVA;
+                }
+                depth -= loss;
             }
             if self.wet[index] {
                 if depth < exit {
@@ -405,9 +506,25 @@ impl FloodField {
             } else if depth >= FLOOD_DRY_DEPTH {
                 self.wet[index] = true;
             }
+            self.soil[index] = if depth > 0.0 {
+                (self.soil[index] + SOAK_RATE * dt).min(1.0)
+            } else {
+                (self.soil[index] - SOIL_DRY_RATE * dt).max(0.0)
+            };
             self.depths[index] = depth;
         }
     }
+}
+
+fn jitter(ix: usize, iz: usize, dir: usize) -> f32 {
+    let mut hash = (ix as u32)
+        .wrapping_mul(0x9E37_79B1)
+        ^ (iz as u32).wrapping_mul(0x85EB_CA77)
+        ^ (dir as u32).wrapping_mul(0xC2B2_AE3D);
+    hash ^= hash >> 15;
+    hash = hash.wrapping_mul(0x2545_F491);
+    hash ^= hash >> 13;
+    (hash & 0xFFFF) as f32 / 65535.0
 }
 
 #[cfg(test)]
@@ -576,6 +693,87 @@ mod tests {
             "the front is round, not the diamond axis-only pipes draw: {along_axis} {along_corner}"
         );
     }
+
+    #[test]
+    fn a_poured_front_keeps_advancing_on_flat_ground() {
+        let bed = Puddle {
+            ground: 1.0,
+            spill: 1.0,
+        };
+        let mut field = FloodField::new(UVec2::splat(81), Vec2::splat(-40.5), Vec2::splat(81.0));
+        field.reset(&bed, 0.0);
+        let wet_cells = |field: &FloodField| field.depths.iter().filter(|d| **d > 0.0).count();
+
+        let mut early = 0;
+        for step in 0..(20 * 64) {
+            field.pour_at(0.0, 0.0, 0.02);
+            field.step(&bed, 0.0, 1.0 / 64.0);
+            if step == 5 * 64 {
+                early = wet_cells(&field);
+            }
+        }
+        let late = wet_cells(&field);
+        assert!(
+            late > early && late > 100,
+            "a fed front keeps creeping outward: {early} -> {late}"
+        );
+    }
+
+    #[test]
+    fn soil_wets_under_standing_water_and_dries_after_it_recedes() {
+        let (mut field, bed) = dry_land();
+        field.params.evaporation = 0.0;
+        field.depths[0] = 0.05;
+        run(&mut field, &bed, 0.0, 10.0);
+        assert!(
+            field.wetness()[0] > 0.9,
+            "standing water soaks the soil: {}",
+            field.wetness()[0]
+        );
+
+        field.depths[0] = 0.0;
+        field.step(&bed, 0.0, 1.0 / 64.0);
+        assert!(
+            field.wetness()[0] > 0.9,
+            "the soil stays damp once the water is gone"
+        );
+
+        run(&mut field, &bed, 0.0, 60.0);
+        assert!(
+            field.wetness()[0] < 0.05,
+            "and dries out again over about a minute: {}",
+            field.wetness()[0]
+        );
+    }
+
+    #[test]
+    fn the_sea_keeps_its_sand_wet() {
+        let (field, _) = walled_sea(2.0);
+        let width = field.resolution.x as usize;
+        let at = |x: f32, z: f32| {
+            let ix = ((x + 20.0) / 0.5) as usize;
+            let iz = ((z + 1.25) / 0.5) as usize;
+            field.wetness()[iz * width + ix]
+        };
+        assert_eq!(at(-15.0, 0.5), 1.0, "the open sea starts saturated");
+        assert_eq!(at(10.0, 0.5), 0.0, "the dry basin starts parched");
+    }
+
+    #[test]
+    fn rain_wets_the_land_but_never_the_sea() {
+        let (mut field, _) = walled_sea(2.0);
+        let sea_before = field.depth_at(-15.0, 0.5);
+        field.rain(0.01, 1.0);
+        assert!(
+            field.depth_at(10.0, 0.5) > 0.0,
+            "rain pools on the dry basin"
+        );
+        assert_eq!(
+            field.depth_at(-15.0, 0.5), sea_before,
+            "the sea does not care about rain"
+        );
+    }
+
 
     #[test]
     fn a_shore_the_tide_drains_is_reweted_when_the_tide_returns() {

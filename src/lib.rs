@@ -472,6 +472,22 @@ pub fn flood_placeholder_image(images: &mut Assets<Image>) -> Handle<Image> {
     images.add(image)
 }
 
+pub fn wetness_placeholder_image(images: &mut Assets<Image>) -> Handle<Image> {
+    let mut image = Image::new(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        0.0f32.to_le_bytes().to_vec(),
+        TextureFormat::R32Float,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = terrain_sampler();
+    images.add(image)
+}
+
 fn ring_step(ring: u32) -> f32 {
     CLIPMAP_BASE_STEP * (1u32 << ring) as f32
 }
@@ -864,11 +880,13 @@ fn sync_wetness(
     let Some(mut material) = materials.get_mut(&surface.material) else {
         return;
     };
-    material.extension.wetness.height = if sea_state.wetness_enabled {
+    let enabled = sea_state.wetness_enabled;
+    material.extension.wetness.height = if enabled {
         sea_state.wetness_height
     } else {
         f32::MIN
     };
+    material.extension.wetness.map_gain = if enabled { 1.0 } else { 0.0 };
 }
 
 pub fn flip_material_flag(
@@ -1154,6 +1172,7 @@ mod tests {
             .get(&handle)
             .unwrap();
         assert_eq!(material.extension.wetness.height, f32::MIN);
+        assert_eq!(material.extension.wetness.map_gain, 0.0);
     }
 
     #[test]
