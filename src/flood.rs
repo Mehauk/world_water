@@ -73,6 +73,7 @@ pub struct FloodField {
     soil: Vec<f32>,
     flux: Vec<[f32; PIPES]>,
     probed: f32,
+    revision: u64,
 }
 
 impl Default for FloodField {
@@ -92,6 +93,7 @@ impl Default for FloodField {
             soil: Vec::new(),
             flux: Vec::new(),
             probed: f32::NEG_INFINITY,
+            revision: 0,
         }
     }
 }
@@ -128,7 +130,12 @@ impl FloodField {
             soil: vec![0.0; count],
             flux: vec![[0.0; PIPES]; count],
             probed: f32::NEG_INFINITY,
+            revision: 0,
         }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn depths(&self) -> &[f32] {
@@ -140,10 +147,14 @@ impl FloodField {
     }
 
     pub fn render_depths(&self) -> Vec<f32> {
-        self.depths
-            .iter()
-            .map(|depth| depth.max(0.0))
-            .collect()
+        let mut rendered = Vec::with_capacity(self.depths.len());
+        self.render_depths_into(&mut rendered);
+        rendered
+    }
+
+    pub fn render_depths_into(&self, out: &mut Vec<f32>) {
+        out.clear();
+        out.extend(self.depths.iter().map(|depth| depth.max(0.0)));
     }
 
     pub fn is_simulated(&self) -> bool {
@@ -163,6 +174,7 @@ impl FloodField {
             self.soil[index] = if self.ocean[index] { 1.0 } else { 0.0 };
             self.flux[index] = [0.0; PIPES];
         }
+        self.revision += 1;
     }
 
     pub fn step(&mut self, bed: &dyn SeaBed, sea_level: f32, dt: f32) {
@@ -178,6 +190,7 @@ impl FloodField {
         self.creep(dt);
         self.bake_off(dt);
         self.fed.iter_mut().for_each(|value| *value = 0.0);
+        self.revision += 1;
     }
 
     pub fn rain(&mut self, rate: f32, dt: f32) {
@@ -191,6 +204,7 @@ impl FloodField {
                 self.fed[index] += added;
             }
         }
+        self.revision += 1;
     }
 
     pub fn pour_at(&mut self, x: f32, z: f32, depth: f32) {
@@ -203,6 +217,7 @@ impl FloodField {
         if !self.ocean[index] {
             self.depths[index] += depth;
             self.fed[index] += depth;
+            self.revision += 1;
         }
     }
 
@@ -1066,6 +1081,37 @@ mod tests {
         let mut field = FloodField::new(UVec2::splat(1), Vec2::ZERO, Vec2::splat(1.0));
         field.reset(&bed, 0.0);
         (field, bed)
+    }
+
+    #[test]
+    fn a_still_clock_does_not_disturb_the_field() {
+        let (mut field, bed) = dry_land();
+        let settled = field.revision();
+        field.step(&bed, 0.0, 0.0);
+        assert_eq!(
+            field.revision(),
+            settled,
+            "a paused clock does not advance the field"
+        );
+        field.step(&bed, 0.0, 1.0 / 60.0);
+        assert!(
+            field.revision() > settled,
+            "a clock that ticks does advance it"
+        );
+    }
+
+    #[test]
+    fn only_a_real_pour_marks_the_field() {
+        let (mut field, _) = dry_land();
+        let settled = field.revision();
+        field.pour_at(0.5, 0.5, 0.0);
+        assert_eq!(
+            field.revision(),
+            settled,
+            "pouring nothing changes nothing"
+        );
+        field.pour_at(0.5, 0.5, 0.1);
+        assert!(field.revision() > settled, "a real pour is worth repainting");
     }
 
     #[test]

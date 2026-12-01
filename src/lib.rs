@@ -530,7 +530,8 @@ pub fn terrain_field_image(resolution: UVec2, heights: &[f32], spill: &[f32]) ->
 }
 
 pub fn scalar_field_image(resolution: UVec2, values: &[f32]) -> Image {
-    let data: Vec<u8> = values.iter().flat_map(|value| value.to_le_bytes()).collect();
+    let mut data = Vec::with_capacity(values.len() * 4);
+    write_scalar_bytes(&mut data, values);
     let mut image = Image::new(
         Extent3d {
             width: resolution.x,
@@ -544,6 +545,29 @@ pub fn scalar_field_image(resolution: UVec2, values: &[f32]) -> Image {
     );
     image.sampler = terrain_sampler();
     image
+}
+
+pub fn scalar_field_matches(image: &Image, values: &[f32]) -> bool {
+    image.data.as_ref().is_some_and(|bytes| {
+        bytes.len() == values.len() * size_of::<f32>()
+            && bytes
+                .chunks_exact(size_of::<f32>())
+                .zip(values)
+                .all(|(chunk, value)| chunk == value.to_le_bytes())
+    })
+}
+
+pub fn write_scalar_field(image: &mut Image, values: &[f32]) {
+    let bytes = image.data.get_or_insert_with(Vec::new);
+    write_scalar_bytes(bytes, values);
+}
+
+fn write_scalar_bytes(bytes: &mut Vec<u8>, values: &[f32]) {
+    bytes.clear();
+    bytes.reserve(values.len() * size_of::<f32>());
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
 }
 
 pub fn flood_placeholder_image(images: &mut Assets<Image>) -> Handle<Image> {
