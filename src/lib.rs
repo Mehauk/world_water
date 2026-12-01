@@ -29,6 +29,9 @@ pub trait SeaBed {
 #[derive(Component)]
 pub struct Sea;
 
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeaRing(pub u32);
+
 #[derive(Resource, Default)]
 pub struct SeaViewer {
     pub position: Vec3,
@@ -308,8 +311,8 @@ impl SeaState {
 const CLIPMAP_BASE_STEP: f32 = 0.5;
 const CLIPMAP_RING_CELLS: u32 = 64;
 const CLIPMAP_RINGS: u32 = 9;
-const CLIPMAP_SNAP: f32 = 2.0;
 const CLIPMAP_HOLE: u32 = CLIPMAP_RING_CELLS / 4;
+const CLIPMAP_SKIRT: u32 = 2;
 const EMPTY_SDF: f32 = 1.0e6;
 const SWASH_RUNUP: f32 = 0.15;
 const SURGE_TIDE_INTERACTION: f32 = 0.5;
@@ -473,109 +476,91 @@ fn ring_step(ring: u32) -> f32 {
     CLIPMAP_BASE_STEP * (1u32 << ring) as f32
 }
 
+fn ring_snap(ring: u32) -> f32 {
+    2.0 * ring_step(ring)
+}
+
+fn snap_to_grid(translation: Vec2, grid: f32) -> Vec2 {
+    (translation / grid).round() * grid
+}
+
+fn hole_span() -> (u32, u32) {
+    (
+        CLIPMAP_HOLE + CLIPMAP_SKIRT,
+        CLIPMAP_RING_CELLS - CLIPMAP_HOLE - CLIPMAP_SKIRT,
+    )
+}
+
 #[cfg(test)]
-fn clipmap_half_extent() -> f32 {
-    ring_step(CLIPMAP_RINGS - 1) * CLIPMAP_RING_CELLS as f32 * 0.5
+fn ring_reach(ring: u32) -> f32 {
+    let step = ring_step(ring);
+    let outer = CLIPMAP_RING_CELLS as f32 * 0.5;
+    if ring + 1 < CLIPMAP_RINGS {
+        (outer - 1.0) * step
+    } else {
+        outer * step
+    }
 }
 
-fn snap_clipmap_center(translation: Vec2) -> Vec2 {
-    (translation / CLIPMAP_SNAP).round() * CLIPMAP_SNAP
+#[cfg(test)]
+fn ring_hole_reach(ring: u32) -> f32 {
+    if ring == 0 {
+        return 0.0;
+    }
+    let (near, _) = hole_span();
+    ring_step(ring) * (CLIPMAP_RING_CELLS as f32 * 0.5 - near as f32)
 }
 
-fn build_water_clipmap_mesh() -> Mesh {
+fn build_water_clipmap_ring(ring: u32) -> Mesh {
     let side = CLIPMAP_RING_CELLS + 1;
     let half_cells = CLIPMAP_RING_CELLS / 2;
+    let step = ring_step(ring);
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();
     let mut uvs: Vec<[f32; 2]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
-    for ring in 0..CLIPMAP_RINGS {
-        let step = ring_step(ring);
-        let base = positions.len() as u32;
-        let vertex = |i: u32, j: u32| -> u32 { base + j * side + i };
-        let quad = |indices: &mut Vec<u32>, i: u32, j: u32| {
-            indices.extend_from_slice(&[
-                vertex(i, j),
-                vertex(i, j + 1),
-                vertex(i + 1, j + 1),
-                vertex(i, j),
-                vertex(i + 1, j + 1),
-                vertex(i + 1, j),
+    for j in 0..side {
+        for i in 0..side {
+            positions.push([
+                (i as f32 - half_cells as f32) * step,
+                0.0,
+                (j as f32 - half_cells as f32) * step,
             ]);
-        };
-        for j in 0..side {
-            for i in 0..side {
-                positions.push([
-                    (i as f32 - half_cells as f32) * step,
-                    0.0,
-                    (j as f32 - half_cells as f32) * step,
-                ]);
-                normals.push([0.0, 1.0, 0.0]);
-                uvs.push([
-                    i as f32 / CLIPMAP_RING_CELLS as f32,
-                    j as f32 / CLIPMAP_RING_CELLS as f32,
-                ]);
+            normals.push([0.0, 1.0, 0.0]);
+            uvs.push([
+                i as f32 / CLIPMAP_RING_CELLS as f32,
+                j as f32 / CLIPMAP_RING_CELLS as f32,
+            ]);
+        }
+    }
+    let vertex = |i: u32, j: u32| -> u32 { j * side + i };
+    let quad = |indices: &mut Vec<u32>, i: u32, j: u32| {
+        indices.extend_from_slice(&[
+            vertex(i, j),
+            vertex(i, j + 1),
+            vertex(i + 1, j + 1),
+            vertex(i, j),
+            vertex(i + 1, j + 1),
+            vertex(i + 1, j),
+        ]);
+    };
+    let stitched = ring + 1 < CLIPMAP_RINGS;
+    let last = CLIPMAP_RING_CELLS - 1;
+    let (near, far) = hole_span();
+    let in_hole = |i: u32, j: u32| ring > 0 && i >= near && i < far && j >= near && j < far;
+    for j in 0..CLIPMAP_RING_CELLS {
+        for i in 0..CLIPMAP_RING_CELLS {
+            if in_hole(i, j) {
+                continue;
+            }
+            let on_border = i == 0 || i == last || j == 0 || j == last;
+            if !stitched || !on_border {
+                quad(&mut indices, i, j);
             }
         }
-        let stitched = ring + 1 < CLIPMAP_RINGS;
-        let last = CLIPMAP_RING_CELLS - 1;
-        let in_hole = |i: u32, j: u32| {
-            ring > 0
-                && i >= CLIPMAP_HOLE
-                && i < CLIPMAP_RING_CELLS - CLIPMAP_HOLE
-                && j >= CLIPMAP_HOLE
-                && j < CLIPMAP_RING_CELLS - CLIPMAP_HOLE
-        };
-        for j in 0..CLIPMAP_RING_CELLS {
-            for i in 0..CLIPMAP_RING_CELLS {
-                if in_hole(i, j) {
-                    continue;
-                }
-                let on_border = i == 0 || i == last || j == 0 || j == last;
-                if !stitched || !on_border {
-                    quad(&mut indices, i, j);
-                }
-            }
-        }
-        if !stitched {
-            continue;
-        }
-        for t in (0..CLIPMAP_RING_CELLS).step_by(2) {
-            let near = t == 0;
-            let far = t == last - 1;
-            let (a, b, c) = (vertex(0, t), vertex(0, t + 2), vertex(1, t + 1));
-            indices.extend_from_slice(&[a, b, c]);
-            if !near {
-                indices.extend_from_slice(&[a, c, vertex(1, t)]);
-            }
-            if !far {
-                indices.extend_from_slice(&[b, vertex(1, t + 2), c]);
-            }
-            let (a, b, c) = (vertex(last + 1, t), vertex(last + 1, t + 2), vertex(last, t + 1));
-            indices.extend_from_slice(&[a, c, b]);
-            if !near {
-                indices.extend_from_slice(&[a, vertex(last, t), c]);
-            }
-            if !far {
-                indices.extend_from_slice(&[b, c, vertex(last, t + 2)]);
-            }
-            let (a, b, c) = (vertex(t, 0), vertex(t + 2, 0), vertex(t + 1, 1));
-            indices.extend_from_slice(&[a, c, b]);
-            if !near {
-                indices.extend_from_slice(&[a, vertex(t, 1), c]);
-            }
-            if !far {
-                indices.extend_from_slice(&[b, c, vertex(t + 2, 1)]);
-            }
-            let (a, b, c) = (vertex(t, last + 1), vertex(t + 2, last + 1), vertex(t + 1, last));
-            indices.extend_from_slice(&[a, b, c]);
-            if !near {
-                indices.extend_from_slice(&[a, c, vertex(t, last)]);
-            }
-            if !far {
-                indices.extend_from_slice(&[b, vertex(t + 2, last), c]);
-            }
-        }
+    }
+    if stitched {
+        stitch_ring_border(&mut indices, &vertex, last);
     }
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
@@ -583,6 +568,45 @@ fn build_water_clipmap_mesh() -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_indices(Indices::U32(indices));
     mesh
+}
+
+fn stitch_ring_border(indices: &mut Vec<u32>, vertex: &impl Fn(u32, u32) -> u32, last: u32) {
+    for t in (0..CLIPMAP_RING_CELLS).step_by(2) {
+        let near = t == 0;
+        let far = t == last - 1;
+        let (a, b, c) = (vertex(0, t), vertex(0, t + 2), vertex(1, t + 1));
+        indices.extend_from_slice(&[a, b, c]);
+        if !near {
+            indices.extend_from_slice(&[a, c, vertex(1, t)]);
+        }
+        if !far {
+            indices.extend_from_slice(&[b, vertex(1, t + 2), c]);
+        }
+        let (a, b, c) = (vertex(last + 1, t), vertex(last + 1, t + 2), vertex(last, t + 1));
+        indices.extend_from_slice(&[a, c, b]);
+        if !near {
+            indices.extend_from_slice(&[a, vertex(last, t), c]);
+        }
+        if !far {
+            indices.extend_from_slice(&[b, c, vertex(last, t + 2)]);
+        }
+        let (a, b, c) = (vertex(t, 0), vertex(t + 2, 0), vertex(t + 1, 1));
+        indices.extend_from_slice(&[a, c, b]);
+        if !near {
+            indices.extend_from_slice(&[a, vertex(t, 1), c]);
+        }
+        if !far {
+            indices.extend_from_slice(&[b, c, vertex(t + 2, 1)]);
+        }
+        let (a, b, c) = (vertex(t, last + 1), vertex(t + 2, last + 1), vertex(t + 1, last));
+        indices.extend_from_slice(&[a, b, c]);
+        if !near {
+            indices.extend_from_slice(&[a, c, vertex(t, last)]);
+        }
+        if !far {
+            indices.extend_from_slice(&[b, vertex(t + 2, last), c]);
+        }
+    }
 }
 
 pub struct WaterPlugin;
@@ -664,14 +688,17 @@ fn setup_water_surface(
         chop_derivatives: placeholder,
     });
     commands.insert_resource(spawn_fft_bake());
-    commands.spawn((
-        Name::new("Sea"),
-        Sea,
-        Transform::from_xyz(0.0, sea_state.sea_level, 0.0),
-        Mesh3d(meshes.add(build_water_clipmap_mesh())),
-        MeshMaterial3d(material),
-        NotShadowCaster,
-    ));
+    for ring in 0..CLIPMAP_RINGS {
+        commands.spawn((
+            Name::new(format!("Sea Ring {ring}")),
+            Sea,
+            SeaRing(ring),
+            Transform::from_xyz(0.0, sea_state.sea_level, 0.0),
+            Mesh3d(meshes.add(build_water_clipmap_ring(ring))),
+            MeshMaterial3d(material.clone()),
+            NotShadowCaster,
+        ));
+    }
 }
 
 fn poll_fft_bake(
@@ -773,10 +800,11 @@ fn sync_sea_sun(
 fn sync_water_clipmap(
     viewer: Res<SeaViewer>,
     sea_state: Res<SeaState>,
-    mut sea: Query<&mut Transform, With<Sea>>,
+    mut sea: Query<(&SeaRing, &mut Transform)>,
 ) {
-    let snapped = snap_clipmap_center(Vec2::new(viewer.position.x, viewer.position.z));
-    for mut transform in &mut sea {
+    let at = Vec2::new(viewer.position.x, viewer.position.z);
+    for (ring, mut transform) in &mut sea {
+        let snapped = snap_to_grid(at, ring_snap(ring.0));
         transform.translation = Vec3::new(snapped.x, sea_state.sea_level, snapped.y);
     }
 }
@@ -902,7 +930,10 @@ mod tests {
             })
             .init_resource::<SeaViewer>()
             .add_systems(Update, (drive_sea_level, sync_water_clipmap).chain());
-        let sea = app.world_mut().spawn((Sea, Transform::default())).id();
+        let sea = app
+            .world_mut()
+            .spawn((Sea, SeaRing(0), Transform::default()))
+            .id();
         for _ in 0..8 {
             app.update();
         }
@@ -925,82 +956,145 @@ mod tests {
                 position: Vec3::new(13.0, 4.0, -7.0),
             })
             .add_systems(Update, sync_water_clipmap);
-        let sea = app.world_mut().spawn((Sea, Transform::default())).id();
+        let sea = app
+            .world_mut()
+            .spawn((Sea, SeaRing(0), Transform::default()))
+            .id();
         app.update();
         let transform = app.world().get::<Transform>(sea).unwrap();
-        assert_eq!(transform.translation, Vec3::new(14.0, -0.25, -8.0));
+        assert_eq!(transform.translation, Vec3::new(13.0, -0.25, -7.0));
     }
 
     #[test]
-    fn snap_clipmap_center_locks_to_the_grid() {
-        for step in 0..64 {
-            let raw = Vec2::new(step as f32 * 0.37 - 11.8, step as f32 * -0.53 + 7.4);
-            let snapped = snap_clipmap_center(raw);
-            assert_eq!(snapped.x % CLIPMAP_SNAP, 0.0);
-            assert_eq!(snapped.y % CLIPMAP_SNAP, 0.0);
-            assert!((snapped.x - raw.x).abs() <= CLIPMAP_SNAP * 0.5 + 1.0e-4);
-            assert!((snapped.y - raw.y).abs() <= CLIPMAP_SNAP * 0.5 + 1.0e-4);
+    fn every_ring_lands_on_its_own_grid() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SeaState {
+                sea_level: -0.25,
+                ..default()
+            })
+            .insert_resource(SeaViewer {
+                position: Vec3::new(13.3, 4.0, -7.4),
+            })
+            .add_systems(Update, sync_water_clipmap);
+        let rings: Vec<(u32, Entity)> = (0..CLIPMAP_RINGS)
+            .map(|ring| {
+                let entity = app
+                    .world_mut()
+                    .spawn((Sea, SeaRing(ring), Transform::default()))
+                    .id();
+                (ring, entity)
+            })
+            .collect();
+        app.update();
+        for (ring, entity) in rings {
+            let translation = app.world().get::<Transform>(entity).unwrap().translation;
+            assert_eq!(translation.y, -0.25);
+            let step = ring_step(ring);
+            for axis in [translation.x, translation.z] {
+                let cells = axis / step;
+                assert!(
+                    (cells - cells.round()).abs() < 1.0e-3,
+                    "ring {ring} left its own {step} m grid at {axis}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_ring_center_locks_to_its_own_grid() {
+        for ring in 0..CLIPMAP_RINGS {
+            let grid = ring_snap(ring);
+            let step = ring_step(ring);
+            assert_eq!(grid % step, 0.0, "ring {ring} must snap on whole cells");
+            for probe in 0..64 {
+                let raw = Vec2::new(probe as f32 * 0.37 - 11.8, probe as f32 * -0.53 + 7.4);
+                let snapped = snap_to_grid(raw, grid);
+                assert_eq!(snapped.x % grid, 0.0);
+                assert_eq!(snapped.y % grid, 0.0);
+                assert_eq!(snapped.x % step, 0.0);
+                assert_eq!(snapped.y % step, 0.0);
+                assert!((snapped.x - raw.x).abs() <= grid * 0.5 + 1.0e-4);
+                assert!((snapped.y - raw.y).abs() <= grid * 0.5 + 1.0e-4);
+            }
         }
     }
 
     #[test]
     fn the_clipmap_tiles_the_world_without_gaps() {
-        let mesh = build_water_clipmap_mesh();
-        let positions = mesh
-            .attribute(Mesh::ATTRIBUTE_POSITION)
-            .unwrap()
-            .as_float3()
-            .unwrap();
-        let indices: Vec<usize> = mesh.indices().unwrap().iter().collect();
-        let half = clipmap_half_extent();
-        let mut area = 0.0f64;
-        for tri in indices.chunks(3) {
-            let a = Vec3::from(positions[tri[0] as usize]);
-            let b = Vec3::from(positions[tri[1] as usize]);
-            let c = Vec3::from(positions[tri[2] as usize]);
-            let cross = (b - a).cross(c - a);
-            assert!(cross.y > 0.0, "every triangle must face up");
-            area += cross.length() as f64 * 0.5;
+        for probe in 0..48 {
+            let at = Vec2::new(probe as f32 * 1.31 - 20.0, probe as f32 * -0.77 + 13.0);
+            for direction in [1.0f32, -1.0] {
+                let centres: Vec<f32> = (0..CLIPMAP_RINGS)
+                    .map(|ring| snap_to_grid(at, ring_snap(ring)).x * direction)
+                    .collect();
+                let mut reached = centres[0];
+                for ring in 0..CLIPMAP_RINGS {
+                    let centre = centres[ring as usize];
+                    let inner = centre + ring_hole_reach(ring);
+                    assert!(
+                        inner <= reached + 1.0e-3,
+                        "ring {ring} opens a gap from {reached} to {inner} heading {direction}"
+                    );
+                    reached = centre + ring_reach(ring);
+                }
+            }
         }
-        let covered = (2.0 * half) as f64 * (2.0 * half) as f64;
-        assert!(
-            (area - covered).abs() < covered * 1.0e-4,
-            "triangles cover {area}, expected {covered}"
-        );
     }
 
     #[test]
-    fn clipmap_seams_share_exact_vertices() {
-        let mesh = build_water_clipmap_mesh();
-        let positions = mesh
-            .attribute(Mesh::ATTRIBUTE_POSITION)
-            .unwrap()
-            .as_float3()
-            .unwrap();
-        let used: std::collections::BTreeSet<usize> = mesh.indices().unwrap().iter().collect();
-        let side = CLIPMAP_RING_CELLS + 1;
-        let boundary = |ring: u32, half: f32| -> std::collections::BTreeSet<(u32, u32)> {
-            let base = (ring * side * side) as usize;
-            (0..(side * side) as usize)
-                .filter(|k| used.contains(&(base + k)))
-                .map(|k| positions[base + k])
-                .filter(|p| {
-                    (p[0].abs() == half && p[2].abs() <= half)
-                        || (p[2].abs() == half && p[0].abs() <= half)
-                })
-                .map(|p| (p[0].to_bits(), p[2].to_bits()))
-                .collect()
-        };
-        for ring in 1..CLIPMAP_RINGS {
-            let fine = boundary(
-                ring - 1,
-                ring_step(ring - 1) * CLIPMAP_RING_CELLS as f32 * 0.5,
-            );
-            let coarse = boundary(
-                ring,
-                ring_step(ring) * (CLIPMAP_RING_CELLS as f32 * 0.5 - CLIPMAP_HOLE as f32),
-            );
-            assert!(!fine.is_empty() && fine == coarse, "seam {ring} is not watertight");
+    fn every_ring_triangle_faces_up() {
+        for ring in 0..CLIPMAP_RINGS {
+            let mesh = build_water_clipmap_ring(ring);
+            let positions = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let indices: Vec<usize> = mesh.indices().unwrap().iter().collect();
+            assert!(!indices.is_empty(), "ring {ring} is empty");
+            for tri in indices.chunks(3) {
+                let a = Vec3::from(positions[tri[0]]);
+                let b = Vec3::from(positions[tri[1]]);
+                let c = Vec3::from(positions[tri[2]]);
+                assert!(
+                    (b - a).cross(c - a).y > 0.0,
+                    "ring {ring} has a flipped triangle"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ring_boundaries_share_the_coarse_grid() {
+        for ring in 0..CLIPMAP_RINGS - 1 {
+            let coarse_step = ring_step(ring + 1);
+            let mesh = build_water_clipmap_ring(ring);
+            let positions = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let used: std::collections::BTreeSet<usize> = mesh.indices().unwrap().iter().collect();
+            let outer = used
+                .iter()
+                .map(|k| positions[*k][0].abs())
+                .fold(0.0f32, f32::max);
+            let mut border = 0;
+            for k in &used {
+                let p = positions[*k];
+                if p[0].abs() != outer {
+                    continue;
+                }
+                border += 1;
+                let cells = p[2] / coarse_step;
+                assert!(
+                    (cells - cells.round()).abs() < 1.0e-3,
+                    "ring {ring} border at {} misses the {coarse_step} m grid",
+                    p[2]
+                );
+            }
+            assert!(border > 8, "ring {ring} has no stitched border");
         }
     }
 
