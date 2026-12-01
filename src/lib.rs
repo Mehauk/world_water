@@ -750,13 +750,14 @@ fn setup_water_surface(
             base_color: Color::srgb(0.6, 0.75, 0.72),
             alpha_mode: AlphaMode::Opaque,
             cull_mode: None,
+            double_sided: true,
             specular_transmission: 1.0,
             ior: 1.333,
             perceptual_roughness: 0.04,
             reflectance: 0.35,
             thickness: 0.1,
-            attenuation_distance: 6.0,
-            attenuation_color: Color::srgb(0.2, 0.7, 0.5),
+            attenuation_distance: f32::INFINITY,
+            attenuation_color: Color::WHITE,
             ..default()
         },
         extension: WaterMaterialExt {
