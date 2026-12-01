@@ -6,6 +6,8 @@ use crate::{SeaBed, SeaState, mix};
 
 pub const FLOOD_DRY_DEPTH: f32 = 0.02;
 
+const DRY_HYSTERESIS: f32 = 0.4;
+
 const GRAVITY: f32 = 9.81;
 const MAX_STEP: f32 = 0.1;
 const PROBE_SLACK: f32 = 0.01;
@@ -45,6 +47,7 @@ pub struct FloodField {
     delta: Vec<f32>,
     ground: Vec<f32>,
     ocean: Vec<bool>,
+    wet: Vec<bool>,
     flux: Vec<[f32; 4]>,
     probed: f32,
 }
@@ -61,6 +64,7 @@ impl Default for FloodField {
             delta: Vec::new(),
             ground: Vec::new(),
             ocean: Vec::new(),
+            wet: Vec::new(),
             flux: Vec::new(),
             probed: f32::NEG_INFINITY,
         }
@@ -94,6 +98,7 @@ impl FloodField {
             delta: vec![0.0; count],
             ground: vec![0.0; count],
             ocean: vec![false; count],
+            wet: vec![false; count],
             flux: vec![[0.0; 4]; count],
             probed: f32::NEG_INFINITY,
         }
@@ -101,6 +106,23 @@ impl FloodField {
 
     pub fn depths(&self) -> &[f32] {
         &self.depths
+    }
+
+    pub fn render_depths(&self) -> Vec<f32> {
+        self.depths
+            .iter()
+            .zip(self.ocean.iter())
+            .zip(self.wet.iter())
+            .map(|((depth, ocean), wet)| {
+                if *ocean {
+                    *depth
+                } else if *wet {
+                    depth.max(FLOOD_DRY_DEPTH)
+                } else {
+                    0.0
+                }
+            })
+            .collect()
     }
 
     pub fn is_simulated(&self) -> bool {
@@ -116,6 +138,7 @@ impl FloodField {
             } else {
                 0.0
             };
+            self.wet[index] = false;
             self.flux[index] = [0.0; 4];
         }
     }
@@ -243,6 +266,7 @@ impl FloodField {
             }
             if self.ground[index] > sea_level {
                 self.ocean[index] = false;
+                self.wet[index] = false;
                 continue;
             }
             self.depths[index] = approach(self.depths[index], sea_level - self.ground[index], rise);
@@ -309,6 +333,7 @@ impl FloodField {
     fn bake_off(&mut self, dt: f32) {
         let evaporation = self.params.evaporation;
         let scale = self.params.depth_scale;
+        let exit = FLOOD_DRY_DEPTH * DRY_HYSTERESIS;
         for index in 0..self.depths.len() {
             if self.ocean[index] {
                 continue;
@@ -316,9 +341,16 @@ impl FloodField {
             let mut depth = (self.depths[index] + self.delta[index]).max(0.0);
             if depth > 0.0 {
                 depth -= evaporation * dt / (1.0 + depth / scale);
-                if depth < FLOOD_DRY_DEPTH && self.delta[index] <= 0.0 {
+            }
+            if self.wet[index] {
+                if depth < exit {
+                    self.wet[index] = false;
                     depth = 0.0;
                 }
+            } else if depth >= FLOOD_DRY_DEPTH {
+                self.wet[index] = true;
+            } else if self.delta[index] <= 0.0 {
+                depth = 0.0;
             }
             self.depths[index] = depth;
         }
@@ -646,5 +678,54 @@ mod tests {
         let left = field.depth_at(-15.0, 0.5);
         let right = field.depth_at(-14.0, 0.5);
         assert!((left - right).abs() < 1e-6, "a flat sea samples flat");
+    }
+
+    fn dry_land() -> (FloodField, Puddle) {
+        let bed = Puddle {
+            ground: 1.0,
+            spill: 1.0,
+        };
+        let mut field = FloodField::new(UVec2::splat(1), Vec2::ZERO, Vec2::splat(1.0));
+        field.reset(&bed, 0.0);
+        (field, bed)
+    }
+
+    #[test]
+    fn a_wet_cell_keeps_rendering_until_it_drains_past_the_dry_out_point() {
+        let (mut field, _) = dry_land();
+        assert!(!field.ocean[0], "the cell sits above the sea");
+        assert_eq!(field.render_depths()[0], 0.0, "dry land renders no water");
+
+        field.depths[0] = 0.05;
+        field.bake_off(0.0);
+        assert!(field.wet[0], "a film over the dry depth turns wet");
+
+        field.depths[0] = 0.012;
+        field.delta[0] = 0.0;
+        field.bake_off(0.0);
+        assert!(
+            field.wet[0],
+            "thinning below the render depth must not flicker a wet cell dry"
+        );
+        assert!(
+            field.render_depths()[0] >= FLOOD_DRY_DEPTH,
+            "a wet cell still renders as water even while it thins"
+        );
+
+        field.depths[0] = 0.004;
+        field.delta[0] = 0.0;
+        field.bake_off(0.0);
+        assert!(!field.wet[0], "draining past the dry-out point finally dries it");
+        assert_eq!(field.render_depths()[0], 0.0);
+    }
+
+    #[test]
+    fn a_film_below_the_dry_depth_never_wets() {
+        let (mut field, _) = dry_land();
+        field.depths[0] = 0.015;
+        field.delta[0] = 0.001;
+        field.bake_off(0.0);
+        assert!(!field.wet[0], "a film under the dry depth is not yet water");
+        assert_eq!(field.render_depths()[0], 0.0);
     }
 }
