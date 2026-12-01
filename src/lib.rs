@@ -10,10 +10,11 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 use bevy_shader_kit::{
-    FftBakeReceiver, FftSwellField, FftWaterTextures, ShoreContext, SdfVolume, SwellSet, SwellWave,
-    WaterCaustics, WaterDetail, WaterDye, WaterMaterial, WaterMaterialExt, WaterOptics, WaterParams,
-    WetSandMaterial, fft_derivatives_image, fft_displacement_image, fft_placeholder_image,
-    shore_factor, shore_vert_damp, spawn_fft_bake,
+    COAST_SLOPE_FLOOR, COAST_WOBBLE, FftBakeReceiver, FftSwellField, FftWaterTextures,
+    ShoreContext, SdfVolume, SwellSet, SwellWave, WaterCaustics, WaterCoast, WaterDetail, WaterDye,
+    WaterMaterial, WaterMaterialExt, WaterOptics, WaterParams, WetSandMaterial,
+    fft_derivatives_image, fft_displacement_image, fft_placeholder_image, shore_factor,
+    shore_vert_damp, spawn_fft_bake,
 };
 
 pub mod flood;
@@ -74,6 +75,9 @@ pub struct SeaState {
     pub chop_strength: f32,
     pub fft_swell: Option<FftSwellField>,
     pub fft_chop: Option<FftSwellField>,
+    pub coast_enabled: bool,
+    pub swash_amplitude: f32,
+    pub feather_depth: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +148,9 @@ impl Default for SeaState {
             chop_strength: MODERATE_CHOP,
             fft_swell: None,
             fft_chop: None,
+            coast_enabled: true,
+            swash_amplitude: 0.15,
+            feather_depth: 0.14,
         }
     }
 }
@@ -185,6 +192,23 @@ impl SeaState {
         Some(height)
     }
 
+    pub fn effective_swash_amplitude(&self) -> f32 {
+        self.swash_amplitude * (0.5 + self.effective_wave_energy())
+    }
+
+    pub fn coast_uniform(&self) -> WaterCoast {
+        WaterCoast {
+            swash_amplitude: self.effective_swash_amplitude(),
+            swash_speed: COAST_SWASH_SPEED,
+            swash_wavelength: COAST_SWASH_WAVELENGTH,
+            swash_reach: self.max_crest_height(),
+            feather_depth: self.feather_depth,
+            foam_bands: COAST_FOAM_BANDS,
+            lap_scale: COAST_LAP_SCALE,
+            pad0: 0.0,
+        }
+    }
+
     pub fn shore_surface_height_at(
         &self,
         bed: &dyn SeaBed,
@@ -193,12 +217,20 @@ impl SeaState {
         time: f32,
     ) -> f32 {
         let shore = shore_context(bed, self, x, z);
+        let coast = self.coast_uniform();
         let swell = match self.fft_wave_height_at(x, z, time) {
+            Some(height) if self.coast_enabled => height * coast.vert_damp(shore.rest_depth),
             Some(height) => height * shore_vert_damp(shore.rest_depth),
             None => self.effective_swells().height_at_shored(x, z, time, shore),
         };
+        let swash = if self.coast_enabled && self.swells_enabled {
+            let phase = coast_phase_at(bed, self.sea_level, &coast, x, z, time);
+            coast.swash_at(shore.rest_depth, phase)
+        } else {
+            0.0
+        };
         let trough_floor = -(shore.rest_depth - TROUGH_CLEARANCE).max(0.0);
-        self.sea_level + swell.max(trough_floor)
+        self.sea_level + (swell + swash).max(trough_floor)
     }
 
     pub fn swell_displacement_at(
@@ -235,7 +267,7 @@ impl SeaState {
         Some(span)
     }
 
-    fn max_crest_height(&self) -> f32 {
+    pub fn max_crest_height(&self) -> f32 {
         if self.fft_enabled && self.swells_enabled {
             if let Some(span) = self.fft_crest_span() {
                 return span + COAST_SPAN_FLOOR;
@@ -306,6 +338,21 @@ impl SeaState {
         self.wetness_enabled = !self.wetness_enabled;
         format!("Wet sand: {}", if self.wetness_enabled { "on" } else { "off" })
     }
+
+    pub fn toggle_coast(&mut self) -> String {
+        self.coast_enabled = !self.coast_enabled;
+        format!("Coastal waves: {}", if self.coast_enabled { "on" } else { "off" })
+    }
+
+    pub fn set_coast_swash(&mut self, amplitude: f32) -> String {
+        self.swash_amplitude = amplitude.max(0.0);
+        format!("Coast swash: {:.2}", self.swash_amplitude)
+    }
+
+    pub fn set_feather_depth(&mut self, depth: f32) -> String {
+        self.feather_depth = depth.max(0.0);
+        format!("Shore feather: {:.2}", self.feather_depth)
+    }
 }
 
 const CLIPMAP_BASE_STEP: f32 = 0.5;
@@ -314,12 +361,17 @@ const CLIPMAP_RINGS: u32 = 9;
 const CLIPMAP_HOLE: u32 = CLIPMAP_RING_CELLS / 4;
 const CLIPMAP_SKIRT: u32 = 2;
 const EMPTY_SDF: f32 = 1.0e6;
-const SWASH_RUNUP: f32 = 0.15;
+const SWASH_RUNUP_CLEARANCE: f32 = 0.05;
 const SURGE_TIDE_INTERACTION: f32 = 0.5;
 const TROUGH_CLEARANCE: f32 = 0.03;
 const WETNESS_DECAY: f32 = 0.01;
 const COAST_SPAN_FLOOR: f32 = 0.05;
 const COAST_SHOAL_MAX: f32 = 2.5;
+const COAST_SWASH_SPEED: f32 = 1.6;
+const COAST_SWASH_WAVELENGTH: f32 = 7.0;
+const COAST_FOAM_BANDS: f32 = 0.8;
+const COAST_LAP_SCALE: f32 = 0.18;
+const COAST_WOBBLE_RATE: f32 = 0.13;
 const WHITECAP_BASE: f32 = 0.2;
 const WHITECAP_ENERGY: f32 = 0.6;
 const SUN_RADIANCE_PER_LUX: f32 = 3.0 / bevy::light::light_consts::lux::AMBIENT_DAYLIGHT;
@@ -377,6 +429,22 @@ pub fn terrain_gradient(bed: &dyn SeaBed, x: f32, z: f32) -> Vec2 {
     )
 }
 
+pub fn coast_phase_at(
+    bed: &dyn SeaBed,
+    sea_level: f32,
+    coast: &WaterCoast,
+    x: f32,
+    z: f32,
+    time: f32,
+) -> f32 {
+    let gradient = terrain_gradient(bed, x, z);
+    let slope = gradient.length().max(COAST_SLOPE_FLOOR);
+    let shore_coord = (sea_level - bed.ground_height(x, z)) / slope;
+    let k = TAU / coast.swash_wavelength.max(0.5);
+    let wobble_arg = x * COAST_WOBBLE.x + z * COAST_WOBBLE.y + time * COAST_WOBBLE_RATE;
+    k * (shore_coord + coast.swash_speed * time) + 0.4 * wobble_arg.sin()
+}
+
 fn shore_context(bed: &dyn SeaBed, sea: &SeaState, x: f32, z: f32) -> ShoreContext {
     let rest_depth = sea.sea_level - bed.ground_height(x, z);
     let gradient = terrain_gradient(bed, x, z);
@@ -424,6 +492,7 @@ fn terrain_sampler() -> ImageSampler {
 }
 
 fn placeholder_terrain_image(images: &mut Assets<Image>) -> Handle<Image> {
+    let bytes: Vec<u8> = [-1.0e4f32, 1.0e4].iter().flat_map(|v| v.to_le_bytes()).collect();
     let mut image = Image::new(
         Extent3d {
             width: 1,
@@ -431,12 +500,33 @@ fn placeholder_terrain_image(images: &mut Assets<Image>) -> Handle<Image> {
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        (-1.0e4f32).to_le_bytes().to_vec(),
-        TextureFormat::R32Float,
+        bytes,
+        TextureFormat::Rg32Float,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
     image.sampler = terrain_sampler();
     images.add(image)
+}
+
+pub fn terrain_field_image(resolution: UVec2, heights: &[f32], spill: &[f32]) -> Image {
+    let data: Vec<u8> = heights
+        .iter()
+        .zip(spill)
+        .flat_map(|(height, spill)| [height.to_le_bytes(), spill.to_le_bytes()].concat())
+        .collect();
+    let mut image = Image::new(
+        Extent3d {
+            width: resolution.x,
+            height: resolution.y,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rg32Float,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = terrain_sampler();
+    image
 }
 
 pub fn scalar_field_image(resolution: UVec2, values: &[f32]) -> Image {
@@ -793,7 +883,7 @@ fn drive_sea_level(time: Res<Time>, mut sea_state: ResMut<SeaState>) {
     let (level, rate) = sea_level_at(&sea_state, phase);
     sea_state.sea_level = level;
     sea_state.level_rate = rate;
-    let wet_target = sea_state.sea_level + SWASH_RUNUP;
+    let wet_target = sea_state.sea_level + sea_state.effective_swash_amplitude() + SWASH_RUNUP_CLEARANCE;
     sea_state.wetness_height =
         wet_target.max(sea_state.wetness_height - WETNESS_DECAY * time.delta_secs());
 }
@@ -849,6 +939,8 @@ fn sync_water_params(
     material.extension.detail_settings = sea_state.detail;
     material.extension.dye_settings = sea_state.dye;
     material.extension.caustics_settings = sea_state.caustics;
+    material.extension.coast_settings = sea_state.coast_uniform();
+    material.extension.coast = sea_state.coast_enabled;
 
     let (swell_strength, chop_strength) = sea_state.effective_fft_strengths();
     let mut fft_params = material.extension.fft_params;
@@ -1510,6 +1602,7 @@ mod tests {
             sea_level: 5.0,
             swell_strength: 1.0,
             fft_swell: Some(band.swell_field.clone()),
+            coast_enabled: false,
             ..default()
         };
         let mut heights = Vec::new();
@@ -1674,6 +1767,136 @@ mod tests {
         assert!(
             (optics.sun_illuminance.x - 3.0).abs() < 1.0e-3,
             "the default daylight lux maps back onto the water's in-scatter range"
+        );
+    }
+
+    fn swash_spread(sea: &SeaState, shore: &FlatShore) -> f32 {
+        let mut low = f32::MAX;
+        let mut high = f32::MIN;
+        for step in 0..24 {
+            let height = sea.shore_surface_height_at(shore, 0.0, 0.0, step as f32 * 0.3);
+            low = low.min(height);
+            high = high.max(height);
+        }
+        high - low
+    }
+
+    #[test]
+    fn the_coastal_swash_laps_the_shore() {
+        let shore = FlatShore::new(0.0, 0.0);
+        let sea = SeaState {
+            sea_level: 0.1,
+            ..default()
+        };
+        assert!(
+            swash_spread(&sea, &shore) > 0.05,
+            "the swash must move the shoreline up and down the beach"
+        );
+        for step in 0..24 {
+            let height = sea.shore_surface_height_at(&shore, 0.0, 0.0, step as f32 * 0.3);
+            assert!(height >= -1.0e-3, "the swash opened a hole below the sand at t={step}");
+        }
+    }
+
+    #[test]
+    fn the_coastal_swash_scales_with_wave_energy() {
+        let shore = FlatShore::new(0.0, 0.0);
+        let calm = SeaState {
+            sea_level: 0.1,
+            wave_energy: 0.0,
+            ..default()
+        };
+        let storm = SeaState {
+            sea_level: 0.1,
+            wave_energy: 1.0,
+            ..default()
+        };
+        assert!(
+            swash_spread(&storm, &shore) > swash_spread(&calm, &shore) + 0.05,
+            "a storm must lap further up the beach than a calm sea"
+        );
+    }
+
+    #[test]
+    fn the_coastal_swash_freezes_when_swells_are_off() {
+        let shore = FlatShore::new(0.0, 0.0);
+        let sea = SeaState {
+            sea_level: 0.1,
+            swells_enabled: false,
+            ..default()
+        };
+        for step in 0..12 {
+            assert_eq!(
+                sea.shore_surface_height_at(&shore, 0.0, 0.0, step as f32 * 0.35),
+                0.1,
+                "with the swells off, the coast must hold the shoreline flat"
+            );
+        }
+    }
+
+    #[test]
+    fn the_coast_uniform_tracks_the_sea_state() {
+        let sea = SeaState {
+            swash_amplitude: 0.2,
+            feather_depth: 0.3,
+            wave_energy: 1.0,
+            ..default()
+        };
+        let coast = sea.coast_uniform();
+        assert!((coast.swash_amplitude - 0.3).abs() < 1.0e-6);
+        assert!((coast.feather_depth - 0.3).abs() < 1.0e-6);
+        assert!(coast.swash_reach >= sea.max_crest_height() - 1.0e-6);
+    }
+
+    #[test]
+    fn the_coast_settings_reach_the_material() {
+        let mut materials = Assets::<WaterMaterial>::default();
+        let handle = materials.add(WaterMaterial {
+            base: StandardMaterial::default(),
+            extension: WaterMaterialExt::default(),
+        });
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(20),
+            ))
+            .insert_resource(SeaState {
+                feather_depth: 0.25,
+                ..default()
+            })
+            .insert_resource(WaterSurface {
+                material: handle.clone(),
+            })
+            .insert_resource(materials)
+            .add_systems(Update, (drive_sea_level, sync_water_params).chain());
+        app.update();
+        let material = app
+            .world()
+            .resource::<Assets<WaterMaterial>>()
+            .get(&handle)
+            .unwrap();
+        assert!((material.extension.coast_settings.feather_depth - 0.25).abs() < 1.0e-6);
+        assert!(material.extension.coast);
+    }
+
+    #[test]
+    fn the_wet_sand_reaches_above_the_swash() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(20),
+            ))
+            .insert_resource(SeaState {
+                base_level: 0.0,
+                tides_enabled: false,
+                ..default()
+            })
+            .add_systems(Update, drive_sea_level);
+        app.update();
+        let sea = app.world().resource::<SeaState>();
+        assert!(
+            sea.wetness_height >= sea.sea_level + sea.effective_swash_amplitude(),
+            "the wet band must cover the highest the swash can reach"
         );
     }
 }
