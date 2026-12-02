@@ -13,7 +13,7 @@ use bevy_shader_kit::{
     COAST_SLOPE_FLOOR, COAST_WOBBLE, FftBakeReceiver, FftSwellField, FftWaterTextures,
     ShoreContext, SdfVolume, SwellSet, SwellWave, WaterCaustics, WaterCoast, WaterDetail, WaterDye,
     WaterMaterial, WaterMaterialExt, WaterOptics, WaterParams, WetSandMaterial,
-    fft_derivatives_image, fft_displacement_image, fft_placeholder_image, shore_factor,
+    fft_derivatives_image, fft_displacement_image, fft_placeholder_image, lerp, shore_factor,
     shore_vert_damp, spawn_fft_bake,
 };
 
@@ -32,6 +32,12 @@ pub struct Sea;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SeaRing(pub u32);
+
+#[derive(Component)]
+struct SeaRingHole {
+    variants: [Handle<Mesh>; HOLE_VARIANTS],
+    offset: IVec2,
+}
 
 #[derive(Resource, Default)]
 pub struct SeaViewer {
@@ -104,20 +110,16 @@ pub fn weather_strengths(energy: f32) -> (f32, f32) {
     let energy = energy.clamp(0.0, 1.0);
     if energy <= 0.5 {
         let t = energy / 0.5;
-        (mix(0.10, MODERATE_SWELL, t), mix(0.25, MODERATE_CHOP, t))
+        (lerp(0.10, MODERATE_SWELL, t), lerp(0.25, MODERATE_CHOP, t))
     } else {
         let t = (energy - 0.5) / 0.5;
-        (mix(MODERATE_SWELL, STORM_SWELL, t), mix(MODERATE_CHOP, STORM_CHOP, t))
+        (lerp(MODERATE_SWELL, STORM_SWELL, t), lerp(MODERATE_CHOP, STORM_CHOP, t))
     }
 }
 
 pub fn weather_gains(severity: f32) -> (f32, f32) {
     let (swell, chop) = weather_strengths(severity);
     (swell / MODERATE_SWELL, chop / MODERATE_CHOP)
-}
-
-fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }
 
 impl Default for SeaState {
@@ -216,14 +218,36 @@ impl SeaState {
         z: f32,
         time: f32,
     ) -> f32 {
+        self.surface_height_at(bed, x, z, time, true)
+    }
+
+    pub fn puddle_surface_height_at(
+        &self,
+        bed: &dyn SeaBed,
+        x: f32,
+        z: f32,
+        time: f32,
+    ) -> f32 {
+        self.surface_height_at(bed, x, z, time, false)
+    }
+
+    fn surface_height_at(
+        &self,
+        bed: &dyn SeaBed,
+        x: f32,
+        z: f32,
+        time: f32,
+        open_water: bool,
+    ) -> f32 {
+        let coastal = open_water && self.coast_enabled;
         let shore = shore_context(bed, self, x, z);
         let coast = self.coast_uniform();
         let swell = match self.fft_wave_height_at(x, z, time) {
-            Some(height) if self.coast_enabled => height * coast.vert_damp(shore.rest_depth),
+            Some(height) if coastal => height * coast.vert_damp(shore.rest_depth),
             Some(height) => height * shore_vert_damp(shore.rest_depth),
             None => self.effective_swells().height_at_shored(x, z, time, shore),
         };
-        let swash = if self.coast_enabled && self.swells_enabled {
+        let swash = if coastal && self.swells_enabled {
             let phase = coast_phase_at(bed, self.sea_level, &coast, x, z, time);
             coast.swash_at(shore.rest_depth, phase)
         } else {
@@ -241,6 +265,16 @@ impl SeaState {
         time: f32,
     ) -> f32 {
         self.shore_surface_height_at(bed, x, z, time) - self.sea_level
+    }
+
+    pub fn inland_swell_displacement_at(
+        &self,
+        bed: &dyn SeaBed,
+        x: f32,
+        z: f32,
+        time: f32,
+    ) -> f32 {
+        self.puddle_surface_height_at(bed, x, z, time) - self.sea_level
     }
 
     pub fn flooded_surface_height_at(
@@ -359,7 +393,9 @@ const CLIPMAP_BASE_STEP: f32 = 0.5;
 const CLIPMAP_RING_CELLS: u32 = 64;
 const CLIPMAP_RINGS: u32 = 9;
 const CLIPMAP_HOLE: u32 = CLIPMAP_RING_CELLS / 4;
-const CLIPMAP_SKIRT: u32 = 2;
+const HOLE_SHIFT: i32 = 1;
+const HOLE_AXES: i32 = 2 * HOLE_SHIFT + 1;
+const HOLE_VARIANTS: usize = (HOLE_AXES * HOLE_AXES) as usize;
 const EMPTY_SDF: f32 = 1.0e6;
 const SWASH_RUNUP_CLEARANCE: f32 = 0.05;
 const SURGE_TIDE_INTERACTION: f32 = 0.5;
@@ -614,34 +650,36 @@ fn snap_to_grid(translation: Vec2, grid: f32) -> Vec2 {
     (translation / grid).round() * grid
 }
 
-fn hole_span() -> (u32, u32) {
+fn hole_span(off: i32) -> (i32, i32) {
+    let half = CLIPMAP_RING_CELLS as i32 / 2;
     (
-        CLIPMAP_HOLE + CLIPMAP_SKIRT,
-        CLIPMAP_RING_CELLS - CLIPMAP_HOLE - CLIPMAP_SKIRT,
+        half - CLIPMAP_HOLE as i32 + off,
+        half + CLIPMAP_HOLE as i32 + off,
     )
 }
 
-#[cfg(test)]
-fn ring_reach(ring: u32) -> f32 {
-    let step = ring_step(ring);
-    let outer = CLIPMAP_RING_CELLS as f32 * 0.5;
-    if ring + 1 < CLIPMAP_RINGS {
-        (outer - 1.0) * step
-    } else {
-        outer * step
-    }
+fn hole_axis(cells: f32) -> i32 {
+    cells.round().clamp(-HOLE_SHIFT as f32, HOLE_SHIFT as f32) as i32
 }
 
-#[cfg(test)]
-fn ring_hole_reach(ring: u32) -> f32 {
+fn hole_variant(offset: IVec2) -> usize {
+    (offset.x + HOLE_SHIFT + HOLE_AXES * (offset.y + HOLE_SHIFT)) as usize
+}
+
+fn ring_centres(at: Vec2) -> [Vec2; CLIPMAP_RINGS as usize] {
+    std::array::from_fn(|ring| snap_to_grid(at, ring_snap(ring as u32)))
+}
+
+fn ring_hole_offset(centres: &[Vec2; CLIPMAP_RINGS as usize], ring: u32) -> IVec2 {
     if ring == 0 {
-        return 0.0;
+        return IVec2::ZERO;
     }
-    let (near, _) = hole_span();
-    ring_step(ring) * (CLIPMAP_RING_CELLS as f32 * 0.5 - near as f32)
+    let step = ring_step(ring);
+    let delta = centres[(ring - 1) as usize] - centres[ring as usize];
+    IVec2::new(hole_axis(delta.x / step), hole_axis(delta.y / step))
 }
 
-fn build_water_clipmap_ring(ring: u32) -> Mesh {
+fn build_water_clipmap_ring(ring: u32, offset: IVec2) -> Mesh {
     let side = CLIPMAP_RING_CELLS + 1;
     let half_cells = CLIPMAP_RING_CELLS / 2;
     let step = ring_step(ring);
@@ -676,8 +714,15 @@ fn build_water_clipmap_ring(ring: u32) -> Mesh {
     };
     let stitched = ring + 1 < CLIPMAP_RINGS;
     let last = CLIPMAP_RING_CELLS - 1;
-    let (near, far) = hole_span();
-    let in_hole = |i: u32, j: u32| ring > 0 && i >= near && i < far && j >= near && j < far;
+    let (near_x, far_x) = hole_span(offset.x);
+    let (near_z, far_z) = hole_span(offset.y);
+    let in_hole = |i: u32, j: u32| {
+        ring > 0
+            && (i as i32) >= near_x
+            && (i as i32) < far_x
+            && (j as i32) >= near_z
+            && (j as i32) < far_z
+    };
     for j in 0..CLIPMAP_RING_CELLS {
         for i in 0..CLIPMAP_RING_CELLS {
             if in_hole(i, j) {
@@ -753,6 +798,7 @@ impl Plugin for WaterPlugin {
                     drive_sea_level,
                     poll_fft_bake,
                     sync_water_clipmap,
+                    align_sea_ring_holes,
                     sync_water_params,
                     sync_wetness,
                 )
@@ -820,14 +866,34 @@ fn setup_water_surface(
     });
     commands.insert_resource(spawn_fft_bake());
     for ring in 0..CLIPMAP_RINGS {
-        commands.spawn((
+        let base = (
             Name::new(format!("Sea Ring {ring}")),
             Sea,
             SeaRing(ring),
             Transform::from_xyz(0.0, sea_state.sea_level, 0.0),
-            Mesh3d(meshes.add(build_water_clipmap_ring(ring))),
             MeshMaterial3d(material.clone()),
             NotShadowCaster,
+        );
+        if ring == 0 {
+            let mesh = meshes.add(build_water_clipmap_ring(0, IVec2::ZERO));
+            commands.spawn((base, Mesh3d(mesh)));
+            continue;
+        }
+        let variants: [Handle<Mesh>; HOLE_VARIANTS] = std::array::from_fn(|index| {
+            let offset = IVec2::new(
+                index as i32 % HOLE_AXES - HOLE_SHIFT,
+                index as i32 / HOLE_AXES - HOLE_SHIFT,
+            );
+            meshes.add(build_water_clipmap_ring(ring, offset))
+        });
+        let mesh = variants[hole_variant(IVec2::ZERO)].clone();
+        commands.spawn((
+            base,
+            Mesh3d(mesh),
+            SeaRingHole {
+                variants,
+                offset: IVec2::ZERO,
+            },
         ));
     }
 }
@@ -934,9 +1000,28 @@ fn sync_water_clipmap(
     mut sea: Query<(&SeaRing, &mut Transform)>,
 ) {
     let at = Vec2::new(viewer.position.x, viewer.position.z);
+    let centres = ring_centres(at);
     for (ring, mut transform) in &mut sea {
-        let snapped = snap_to_grid(at, ring_snap(ring.0));
-        transform.translation = Vec3::new(snapped.x, sea_state.sea_level, snapped.y);
+        let Some(&centre) = centres.get(ring.0 as usize) else {
+            continue;
+        };
+        transform.translation = Vec3::new(centre.x, sea_state.sea_level, centre.y);
+    }
+}
+
+fn align_sea_ring_holes(
+    viewer: Res<SeaViewer>,
+    mut holes: Query<(&SeaRing, &mut SeaRingHole, &mut Mesh3d)>,
+) {
+    let at = Vec2::new(viewer.position.x, viewer.position.z);
+    let centres = ring_centres(at);
+    for (ring, mut hole, mut mesh) in &mut holes {
+        let offset = ring_hole_offset(&centres, ring.0);
+        if offset == hole.offset {
+            continue;
+        }
+        hole.offset = offset;
+        mesh.0 = hole.variants[hole_variant(offset)].clone();
     }
 }
 
@@ -1155,32 +1240,218 @@ mod tests {
         }
     }
 
+    fn coord(v: Vec2, axis: usize) -> f32 {
+        if axis == 0 {
+            v.x
+        } else {
+            v.y
+        }
+    }
+
+    fn shift(o: IVec2, axis: usize) -> i32 {
+        if axis == 0 {
+            o.x
+        } else {
+            o.y
+        }
+    }
+
+    fn outer_edge(ring: u32) -> f32 {
+        CLIPMAP_RING_CELLS as f32 * 0.5 * ring_step(ring)
+    }
+
+    fn hole_edge(ring: u32, off: i32, direction: f32) -> f32 {
+        let (near, far) = hole_span(off);
+        let cell = if direction > 0.0 { far } else { near };
+        (cell - CLIPMAP_RING_CELLS as i32 / 2) as f32 * ring_step(ring)
+    }
+
+    fn edge_line(
+        mesh: &Mesh,
+        unit: f32,
+        axis: usize,
+        line: i32,
+        other: usize,
+        span: (i32, i32),
+        shift: (i32, i32),
+    ) -> std::collections::BTreeSet<i32> {
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let used: std::collections::BTreeSet<usize> = mesh.indices().unwrap().iter().collect();
+        let axis_of = |a: usize| if a == 0 { 0 } else { 2 };
+        let key = |p: [f32; 3], a: usize| {
+            (p[axis_of(a)] / unit).round() as i32 + if a == 0 { shift.0 } else { shift.1 }
+        };
+        used.iter()
+            .filter_map(|k| {
+                let p = positions[*k];
+                (key(p, axis) == line && (span.0..=span.1).contains(&key(p, other)))
+                    .then(|| key(p, other))
+            })
+            .collect()
+    }
+
     #[test]
-    fn the_clipmap_tiles_the_world_without_gaps() {
-        for probe in 0..48 {
+    fn the_clipmap_tiles_the_world_without_gaps_or_overlap() {
+        for probe in 0..64 {
             let at = Vec2::new(probe as f32 * 1.31 - 20.0, probe as f32 * -0.77 + 13.0);
-            for direction in [1.0f32, -1.0] {
-                let centres: Vec<f32> = (0..CLIPMAP_RINGS)
-                    .map(|ring| snap_to_grid(at, ring_snap(ring)).x * direction)
-                    .collect();
-                let mut reached = centres[0];
-                for ring in 0..CLIPMAP_RINGS {
-                    let centre = centres[ring as usize];
-                    let inner = centre + ring_hole_reach(ring);
-                    assert!(
-                        inner <= reached + 1.0e-3,
-                        "ring {ring} opens a gap from {reached} to {inner} heading {direction}"
-                    );
-                    reached = centre + ring_reach(ring);
+            let centres = ring_centres(at);
+            for axis in 0..2 {
+                for direction in [1.0f32, -1.0] {
+                    let mut reached = coord(centres[0], axis) + direction * outer_edge(0);
+                    for ring in 1..CLIPMAP_RINGS {
+                        let centre = coord(centres[ring as usize], axis);
+                        let off = shift(ring_hole_offset(&centres, ring), axis);
+                        let inner = centre + hole_edge(ring, off, direction);
+                        assert!(
+                            (inner - reached).abs() <= 1.0e-3,
+                            "ring {ring} starts at {inner} where the finer ring ends at {reached} \
+                             (axis {axis}, heading {direction})"
+                        );
+                        reached = centre + direction * outer_edge(ring);
+                    }
                 }
             }
         }
     }
 
     #[test]
+    fn ring_holes_meet_the_finer_ring_vertex_for_vertex() {
+        let half = CLIPMAP_RING_CELLS as i32 / 2;
+        for ring in 1..CLIPMAP_RINGS {
+            let unit = ring_step(ring - 1);
+            let fine = build_water_clipmap_ring(ring - 1, IVec2::ZERO);
+            for ox in -HOLE_SHIFT..=HOLE_SHIFT {
+                for oz in -HOLE_SHIFT..=HOLE_SHIFT {
+                    let offset = IVec2::new(ox, oz);
+                    let coarse = build_water_clipmap_ring(ring, offset);
+                    let (near_x, far_x) = hole_span(ox);
+                    let (near_z, far_z) = hole_span(oz);
+                    let faces = [
+                        (0usize, 1usize, far_x, half, near_z, far_z, 2 * ox),
+                        (0usize, 1usize, near_x, -half, near_z, far_z, 2 * ox),
+                        (1usize, 0usize, far_z, half, near_x, far_x, 2 * oz),
+                        (1usize, 0usize, near_z, -half, near_x, far_x, 2 * oz),
+                    ];
+                    for (axis, other, coarse_cell, fine_cell, from, to, along) in faces {
+                        let span = ((from - half) * 2, (to - half) * 2);
+                        let coarse_edge =
+                            edge_line(&coarse, unit, axis, (coarse_cell - half) * 2, other, span, (0, 0));
+                        let fine_edge = edge_line(
+                            &fine,
+                            unit,
+                            axis,
+                            fine_cell + along,
+                            other,
+                            span,
+                            (2 * ox, 2 * oz),
+                        );
+                        assert_eq!(
+                            coarse_edge, fine_edge,
+                            "ring {ring} with hole {offset:?} does not butt against ring {}",
+                            ring - 1
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_hole_variant_cuts_the_same_hole() {
+        for ring in 1..CLIPMAP_RINGS {
+            let counts: Vec<usize> = (-HOLE_SHIFT..=HOLE_SHIFT)
+                .flat_map(|ox| (-HOLE_SHIFT..=HOLE_SHIFT).map(move |oz| (ox, oz)))
+                .map(|(ox, oz)| build_water_clipmap_ring(ring, IVec2::new(ox, oz)))
+                .map(|mesh| mesh.indices().unwrap().iter().count())
+                .collect();
+            assert!(
+                counts.windows(2).all(|pair| pair[0] == pair[1]),
+                "ring {ring} hole variants disagree on size"
+            );
+        }
+    }
+
+    #[test]
+    fn hole_offsets_land_exactly_on_the_finer_ring() {
+        for probe in 0..256 {
+            let at = Vec2::new(probe as f32 * 0.37 - 40.0, probe as f32 * -0.53 + 25.0);
+            let centres = ring_centres(at);
+            for ring in 1..CLIPMAP_RINGS {
+                let step = ring_step(ring);
+                let exact = (centres[(ring - 1) as usize] - centres[ring as usize]) / step;
+                for axis in [exact.x, exact.y] {
+                    assert!(
+                        (axis - axis.round()).abs() < 1.0e-3,
+                        "ring {ring} centre gap {axis} cells is off the grid"
+                    );
+                    assert!(
+                        axis.abs() <= 1.0 + 1.0e-3,
+                        "ring {ring} centre gap {axis} cells is out of reach"
+                    );
+                }
+                let offset = ring_hole_offset(&centres, ring);
+                assert_eq!(offset, IVec2::new(exact.x.round() as i32, exact.y.round() as i32));
+            }
+        }
+    }
+
+    #[test]
+    fn ring_holes_track_the_finer_ring_as_the_viewer_moves() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SeaState::default())
+            .init_resource::<SeaViewer>()
+            .add_systems(Update, (sync_water_clipmap, align_sea_ring_holes));
+        let mut meshes = Assets::<Mesh>::default();
+        let variants: [Handle<Mesh>; HOLE_VARIANTS] = std::array::from_fn(|index| {
+            let offset = IVec2::new(
+                index as i32 % HOLE_AXES - HOLE_SHIFT,
+                index as i32 / HOLE_AXES - HOLE_SHIFT,
+            );
+            meshes.add(build_water_clipmap_ring(1, offset))
+        });
+        let centred = variants[hole_variant(IVec2::ZERO)].clone();
+        let entity = app
+            .world_mut()
+            .spawn((
+                Sea,
+                SeaRing(1),
+                Transform::default(),
+                Mesh3d(centred.clone()),
+                SeaRingHole {
+                    variants,
+                    offset: IVec2::ZERO,
+                },
+            ))
+            .id();
+        let mut swapped = 0;
+        let mut previous = centred;
+        for probe in 0..48 {
+            let at = Vec3::new(probe as f32 * 0.7 - 8.0, 0.0, probe as f32 * -0.4 + 5.0);
+            *app.world_mut().resource_mut::<SeaViewer>() = SeaViewer { position: at };
+            app.update();
+            let centres = ring_centres(Vec2::new(at.x, at.z));
+            let want = ring_hole_offset(&centres, 1);
+            let hole = app.world().get::<SeaRingHole>(entity).unwrap();
+            assert_eq!(hole.offset, want, "viewer at {at} left the hole behind");
+            let mesh = app.world().get::<Mesh3d>(entity).unwrap().0.clone();
+            assert_eq!(mesh, hole.variants[hole_variant(want)]);
+            if mesh != previous {
+                swapped += 1;
+                previous = mesh;
+            }
+        }
+        assert!(swapped > 1, "the hole never moved as the viewer walked");
+    }
+
+    #[test]
     fn every_ring_triangle_faces_up() {
         for ring in 0..CLIPMAP_RINGS {
-            let mesh = build_water_clipmap_ring(ring);
+            let mesh = build_water_clipmap_ring(ring, IVec2::ZERO);
             let positions = mesh
                 .attribute(Mesh::ATTRIBUTE_POSITION)
                 .unwrap()
@@ -1204,7 +1475,7 @@ mod tests {
     fn ring_boundaries_share_the_coarse_grid() {
         for ring in 0..CLIPMAP_RINGS - 1 {
             let coarse_step = ring_step(ring + 1);
-            let mesh = build_water_clipmap_ring(ring);
+            let mesh = build_water_clipmap_ring(ring, IVec2::ZERO);
             let positions = mesh
                 .attribute(Mesh::ATTRIBUTE_POSITION)
                 .unwrap()
