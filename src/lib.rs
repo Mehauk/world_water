@@ -818,10 +818,10 @@ fn setup_water_surface(
     let material = water_materials.add(WaterMaterial {
         base: StandardMaterial {
             base_color: Color::srgb(0.6, 0.75, 0.72),
-            alpha_mode: AlphaMode::Opaque,
+            alpha_mode: AlphaMode::Blend,
             cull_mode: None,
             double_sided: true,
-            specular_transmission: 1.0,
+            specular_transmission: 0.0,
             ior: 1.333,
             perceptual_roughness: 0.04,
             reflectance: 0.35,
