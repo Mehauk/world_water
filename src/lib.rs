@@ -152,7 +152,7 @@ impl Default for SeaState {
             fft_chop: None,
             coast_enabled: true,
             swash_amplitude: 0.15,
-            feather_depth: 0.14,
+            feather_depth: 0.6,
         }
     }
 }
