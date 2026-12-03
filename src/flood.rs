@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
-use bevy_shader_kit::{lerp, smoothstep};
+use bevy_shader_kit::{WorldGridSpec, smoothstep};
 
 use crate::{SeaBed, SeaState};
 
@@ -221,9 +221,7 @@ impl FloodField {
         if self.depths.is_empty() || depth <= 0.0 {
             return;
         }
-        let last = self.resolution.as_vec2() - Vec2::splat(1.0);
-        let at = ((Vec2::new(x, z) - self.bounds_min) / self.cell).clamp(Vec2::ZERO, last);
-        let index = at.y as usize * self.resolution.x as usize + at.x as usize;
+        let index = self.spec().cell_index(x, z);
         if !self.ocean[index] {
             self.depths[index] += depth;
             self.fed[index] += depth;
@@ -231,14 +229,17 @@ impl FloodField {
         }
     }
 
-    fn origin_at(&self, x: f32, z: f32) -> Vec2 {
-        let last = self.resolution.as_vec2() - Vec2::splat(1.0);
-        ((Vec2::new(x, z) - self.bounds_min) / self.cell - Vec2::splat(0.5))
-            .clamp(Vec2::ZERO, last)
+    fn spec(&self) -> WorldGridSpec {
+        WorldGridSpec {
+            resolution: self.resolution,
+            bounds_min: self.bounds_min,
+            inv_size: self.inv_size,
+            cell: self.cell,
+        }
     }
 
     fn cell_at(&self, x: f32, z: f32) -> usize {
-        let origin = self.origin_at(x, z);
+        let origin = self.spec().corner_pos(x, z);
         origin.y as usize * self.resolution.x as usize + origin.x as usize
     }
 
@@ -246,21 +247,7 @@ impl FloodField {
         if self.depths.is_empty() {
             return 0.0;
         }
-        let last = self.resolution.as_vec2() - Vec2::splat(1.0);
-        let origin = self.origin_at(x, z);
-        let width = self.resolution.x as usize;
-        let ix = origin.x as usize;
-        let iz = origin.y as usize;
-        let ix1 = (ix + 1).min(last.x as usize);
-        let iz1 = (iz + 1).min(last.y as usize);
-        let at = |cx: usize, cz: usize| self.depths[cz * width + cx];
-        let fx = origin.x - ix as f32;
-        let fz = origin.y - iz as f32;
-        lerp(
-            lerp(at(ix, iz), at(ix1, iz), fx),
-            lerp(at(ix, iz1), at(ix1, iz1), fx),
-            fz,
-        )
+        self.spec().sample_bilinear(&self.depths, x, z)
     }
 
     pub fn surface_at(

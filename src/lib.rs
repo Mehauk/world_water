@@ -11,9 +11,9 @@ use bevy::{
 };
 use bevy_shader_kit::{
     COAST_SLOPE_FLOOR, COAST_WOBBLE, FftBakeReceiver, FftSwellField, FftWaterTextures,
-    ShoreContext, SdfVolume, SwellSet, SwellWave, WaterCaustics, WaterCoast, WaterDetail, WaterDye,
+    SdfVolume, SwellSet, SwellWave, WaterCaustics, WaterCoast, WaterDetail, WaterDye,
     WaterMaterial, WaterMaterialExt, WaterOptics, WaterParams, WetSandMaterial,
-    fft_derivatives_image, fft_displacement_image, fft_placeholder_image, lerp, shore_factor,
+    fft_derivatives_image, fft_displacement_image, fft_placeholder_image, lerp,
     shore_vert_damp, spawn_fft_bake,
 };
 
@@ -248,20 +248,24 @@ impl SeaState {
         open_water: bool,
     ) -> f32 {
         let coastal = open_water && self.coast_enabled;
-        let shore = shore_context(bed, self, x, z);
+        let rest_depth = self.sea_level - bed.ground_height(x, z);
         let coast = self.coast_uniform();
         let swell = match self.fft_wave_height_at(x, z, time) {
-            Some(height) if coastal => height * coast.vert_damp(shore.rest_depth),
-            Some(height) => height * shore_vert_damp(shore.rest_depth),
-            None => self.effective_swells().height_at_shored(x, z, time, shore),
+            Some(height) => height,
+            None => self.effective_swells().height_at(x, z, time),
+        };
+        let swell = if coastal {
+            swell * coast.vert_damp(rest_depth)
+        } else {
+            swell * shore_vert_damp(rest_depth)
         };
         let swash = if coastal && self.swells_enabled {
             let phase = coast_phase_at(bed, self.sea_level, &coast, x, z, time);
-            coast.swash_at(shore.rest_depth, phase)
+            coast.swash_at(rest_depth, phase)
         } else {
             0.0
         };
-        let trough_floor = -(shore.rest_depth - TROUGH_CLEARANCE).max(0.0);
+        let trough_floor = -(rest_depth - TROUGH_CLEARANCE).max(0.0);
         self.sea_level + (swell + swash).max(trough_floor)
     }
 
@@ -489,22 +493,6 @@ pub fn coast_phase_at(
     k * (shore_coord + coast.swash_speed * time) + 0.4 * wobble_arg.sin()
 }
 
-fn shore_context(bed: &dyn SeaBed, sea: &SeaState, x: f32, z: f32) -> ShoreContext {
-    let rest_depth = sea.sea_level - bed.ground_height(x, z);
-    let gradient = terrain_gradient(bed, x, z);
-    let length = gradient.length();
-    ShoreContext {
-        rest_depth,
-        shore_dir: if length > 1.0e-4 {
-            gradient / length
-        } else {
-            Vec2::ZERO
-        },
-        shore_factor: shore_factor(rest_depth),
-        energy: sea.effective_wave_energy(),
-    }
-}
-
 fn empty_sdf_image(images: &mut Assets<Image>) -> Handle<Image> {
     let bytes: Vec<u8> = [EMPTY_SDF; 8]
         .iter()
@@ -614,7 +602,7 @@ fn write_scalar_bytes(bytes: &mut Vec<u8>, values: &[f32]) {
     }
 }
 
-pub fn flood_placeholder_image(images: &mut Assets<Image>) -> Handle<Image> {
+pub fn scalar_placeholder_image(images: &mut Assets<Image>, fill: f32) -> Handle<Image> {
     let mut image = Image::new(
         Extent3d {
             width: 1,
@@ -622,7 +610,7 @@ pub fn flood_placeholder_image(images: &mut Assets<Image>) -> Handle<Image> {
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        1.0f32.to_le_bytes().to_vec(),
+        fill.to_le_bytes().to_vec(),
         TextureFormat::R32Float,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
@@ -630,20 +618,46 @@ pub fn flood_placeholder_image(images: &mut Assets<Image>) -> Handle<Image> {
     images.add(image)
 }
 
-pub fn wetness_placeholder_image(images: &mut Assets<Image>) -> Handle<Image> {
-    let mut image = Image::new(
-        Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        0.0f32.to_le_bytes().to_vec(),
-        TextureFormat::R32Float,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = terrain_sampler();
-    images.add(image)
+#[derive(Default)]
+pub struct ScalarFieldUpload {
+    held: Option<(Handle<Image>, UVec2)>,
+    seen: u64,
+}
+
+pub enum FieldUpdate {
+    Fresh(Handle<Image>),
+    Existing(Handle<Image>),
+}
+
+impl ScalarFieldUpload {
+    pub fn is_current(&self, revision: u64) -> bool {
+        self.seen == revision
+    }
+
+    pub fn sync(
+        &mut self,
+        revision: u64,
+        resolution: UVec2,
+        values: &[f32],
+        images: &mut Assets<Image>,
+    ) -> Option<FieldUpdate> {
+        if self.seen == revision {
+            return None;
+        }
+        self.seen = revision;
+        if self.held.as_ref().is_none_or(|(_, held)| *held != resolution) {
+            let handle = images.add(scalar_field_image(resolution, values));
+            self.held = Some((handle.clone(), resolution));
+            return Some(FieldUpdate::Fresh(handle));
+        }
+        let handle = self.held.as_ref()?.0.clone();
+        if let Some(mut image) = images.get_mut(&handle) {
+            if !scalar_field_matches(&image, values) {
+                write_scalar_field(&mut image, values);
+            }
+        }
+        Some(FieldUpdate::Existing(handle))
+    }
 }
 
 fn ring_step(ring: u32) -> f32 {
@@ -854,7 +868,7 @@ fn setup_water_surface(
             ),
             body_sdf: empty_sdf_image(&mut images),
             terrain_height: placeholder_terrain_image(&mut images),
-            flood_depth: flood_placeholder_image(&mut images),
+            flood_depth: scalar_placeholder_image(&mut images, 1.0),
             swell_displacement: placeholder.clone(),
             swell_derivatives: placeholder.clone(),
             chop_displacement: placeholder.clone(),
@@ -2202,5 +2216,53 @@ mod tests {
             sea.wetness_height >= sea.sea_level + sea.effective_swash_amplitude(),
             "the wet band must cover the highest the swash can reach"
         );
+    }
+
+    #[test]
+    fn the_upload_creates_an_image_then_reuses_it_across_revisions() {
+        let mut images = Assets::<Image>::default();
+        let mut upload = ScalarFieldUpload::default();
+        let values = [0.0f32, 1.0, 2.0, 3.0];
+        let FieldUpdate::Fresh(handle) = upload
+            .sync(1, UVec2::splat(2), &values, &mut images)
+            .expect("the first sync must create the image")
+        else {
+            panic!("the first sync must report a fresh image");
+        };
+        assert!(scalar_field_matches(images.get(&handle).unwrap(), &values));
+        assert!(upload.is_current(1));
+        assert!(
+            upload
+                .sync(1, UVec2::splat(2), &values, &mut images)
+                .is_none(),
+            "an unchanged revision must not touch the image"
+        );
+        let FieldUpdate::Existing(reused) = upload
+            .sync(2, UVec2::splat(2), &[9.0; 4], &mut images)
+            .expect("a revision bump must reuse the image")
+        else {
+            panic!("a revision bump must reuse the image");
+        };
+        assert_eq!(reused, handle);
+        assert!(scalar_field_matches(images.get(&handle).unwrap(), &[9.0; 4]));
+    }
+
+    #[test]
+    fn the_upload_rebuilds_the_image_when_the_resolution_changes() {
+        let mut images = Assets::<Image>::default();
+        let mut upload = ScalarFieldUpload::default();
+        let FieldUpdate::Fresh(first) = upload
+            .sync(1, UVec2::splat(2), &[0.0; 4], &mut images)
+            .expect("the first sync must create the image")
+        else {
+            panic!("the first sync must report a fresh image");
+        };
+        let FieldUpdate::Fresh(second) = upload
+            .sync(2, UVec2::splat(4), &[0.0; 16], &mut images)
+            .expect("a resolution change must rebuild the image")
+        else {
+            panic!("a resolution change must rebuild the image");
+        };
+        assert_ne!(first, second);
     }
 }
