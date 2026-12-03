@@ -194,6 +194,14 @@ impl SeaState {
         Some(height)
     }
 
+    pub fn fft_wave_slope_at(&self, x: f32, z: f32, time: f32) -> Option<Vec2> {
+        let step = 0.25;
+        let here = self.fft_wave_height_at(x, z, time)?;
+        let east = self.fft_wave_height_at(x + step, z, time)?;
+        let north = self.fft_wave_height_at(x, z + step, time)?;
+        Some(Vec2::new((east - here) / step, (north - here) / step))
+    }
+
     pub fn effective_swash_amplitude(&self) -> f32 {
         self.swash_amplitude * (0.5 + self.effective_wave_energy())
     }
