@@ -817,13 +817,13 @@ fn setup_water_surface(
     let placeholder = images.add(fft_placeholder_image());
     let material = water_materials.add(WaterMaterial {
         base: StandardMaterial {
-            base_color: Color::srgb(0.6, 0.75, 0.72),
-            alpha_mode: AlphaMode::Blend,
+            base_color: Color::WHITE,
+            alpha_mode: AlphaMode::Opaque,
             cull_mode: None,
             double_sided: true,
-            specular_transmission: 0.0,
+            specular_transmission: 1.0,
             ior: 1.333,
-            perceptual_roughness: 0.04,
+            perceptual_roughness: 0.025,
             reflectance: 0.35,
             thickness: 0.1,
             attenuation_distance: f32::INFINITY,
