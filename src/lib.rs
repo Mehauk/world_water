@@ -17,8 +17,13 @@ use bevy_shader_kit::{
     shore_vert_damp, spawn_fft_bake,
 };
 
+pub mod bodies;
 pub mod flood;
 
+pub use bodies::{
+    BodyOverrideChannels, LocalReflectionSphere, MAX_WATER_BODY_MATERIALS, OceanExclusionZone,
+    WaterBodies, WaterBody, WaterBodyId, WaterBodyKind, WaterBodyMaterial, WaveSpectrumWeights,
+};
 pub use flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams};
 
 pub trait SeaBed {
