@@ -17,6 +17,7 @@ use bevy_shader_kit::{
     shore_vert_damp, spawn_fft_bake,
 };
 
+pub mod bake;
 pub mod bodies;
 pub mod flood;
 

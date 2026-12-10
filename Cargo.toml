@@ -18,3 +18,4 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_shader",
 ] }
 bevy_shader_kit = { path = "../../crates/bevy_shader_kit" }
+bevy_splines = { path = "../../crates/bevy_splines" }
