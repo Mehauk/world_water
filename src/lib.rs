@@ -258,7 +258,7 @@ impl SeaState {
         let coast = self.coast_uniform();
         let swell = match self.fft_wave_height_at(x, z, time) {
             Some(height) => height,
-            None => self.effective_swells().height_at(x, z, time),
+            None => self.effective_swells().height_at(x, z, time, 0.0),
         };
         let swell = if coastal {
             swell * coast.vert_damp(rest_depth)
@@ -1541,7 +1541,7 @@ mod tests {
         };
         for step in 0..12 {
             let time = step as f32 * 0.7;
-            assert_eq!(sea.sea_level + sea.effective_swells().height_at(4.0, -9.0, time), 1.0);
+            assert_eq!(sea.sea_level + sea.effective_swells().height_at(4.0, -9.0, time, 0.0), 1.0);
         }
     }
 
@@ -1633,7 +1633,7 @@ mod tests {
             swells: SwellSet::default(),
             ..default()
         };
-        assert_eq!(sea.sea_level + sea.effective_swells().height_at(3.0, -8.0, 4.0), 1.5);
+        assert_eq!(sea.sea_level + sea.effective_swells().height_at(3.0, -8.0, 4.0, 0.0), 1.5);
     }
 
     #[test]
@@ -1645,7 +1645,7 @@ mod tests {
         let span = sea.swells.amplitude_span();
         for step in 0..12 {
             let time = step as f32 * 0.7;
-            let height = sea.sea_level + sea.effective_swells().height_at(12.0, -30.0, time);
+            let height = sea.sea_level + sea.effective_swells().height_at(12.0, -30.0, time, 0.0);
             assert!(
                 (height - sea.sea_level).abs() <= span + 1.0e-3,
                 "the surface at t={time} left the swell envelope"
