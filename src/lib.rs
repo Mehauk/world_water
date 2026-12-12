@@ -21,6 +21,7 @@ pub mod bake;
 pub mod bodies;
 pub mod flow_edit;
 pub mod flood;
+pub mod physics;
 
 pub use bodies::{
     BodyOverrideChannels, LocalReflectionSphere, MAX_WATER_BODY_MATERIALS, OceanExclusionZone,
@@ -28,6 +29,9 @@ pub use bodies::{
 };
 pub use flow_edit::{FlowBrush, FlowEdit, FlowEditLayer, FlowGrid, FlowSpline};
 pub use flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams, SweFloodField};
+pub use physics::{
+    FloatingHull, HullEmission, WaterQuery, WaterSample, step_hull,
+};
 
 pub trait SeaBed {
     fn ground_height(&self, x: f32, z: f32) -> f32;
