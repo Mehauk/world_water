@@ -1,5 +1,8 @@
+use std::f32::consts::FRAC_PI_2;
+
 use bevy::{
     asset::RenderAssetUsages,
+    camera_controller::free_camera::FreeCameraState,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
@@ -288,7 +291,7 @@ impl Plugin for DemoPlugin {
                     sync_body_surfaces,
                     ride_the_sea,
                     drive_viewer,
-                    steer_camera,
+                    arrow_key_look,
                 )
                     .chain(),
             );
@@ -418,44 +421,36 @@ fn drive_viewer(
     viewer.position = camera.translation();
 }
 
-fn steer_camera(
+const LOOK_RADIANS_PER_SECOND: f32 = 1.2;
+
+fn arrow_key_look(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut cameras: Query<&mut Transform, With<DemoCamera>>,
+    mut cameras: Query<(&mut Transform, &mut FreeCameraState), With<DemoCamera>>,
 ) {
-    let Some(mut transform) = cameras.iter_mut().next() else {
+    let mut look = Vec2::ZERO;
+    if keys.pressed(KeyCode::ArrowLeft) {
+        look.x += 1.0;
+    }
+    if keys.pressed(KeyCode::ArrowRight) {
+        look.x -= 1.0;
+    }
+    if keys.pressed(KeyCode::ArrowUp) {
+        look.y += 1.0;
+    }
+    if keys.pressed(KeyCode::ArrowDown) {
+        look.y -= 1.0;
+    }
+    if look == Vec2::ZERO {
         return;
-    };
-    let dt = time.delta_secs();
-    let held = |codes: [KeyCode; 2]| codes.iter().any(|code| keys.pressed(*code));
-
-    if held([KeyCode::ArrowLeft, KeyCode::KeyA]) {
-        transform.rotate_y(1.6 * dt);
     }
-    if held([KeyCode::ArrowRight, KeyCode::KeyD]) {
-        transform.rotate_y(-1.6 * dt);
+    let dt = time.delta_secs().min(0.05);
+    for (mut transform, mut state) in &mut cameras {
+        state.yaw += look.x * LOOK_RADIANS_PER_SECOND * dt;
+        state.pitch =
+            (state.pitch + look.y * LOOK_RADIANS_PER_SECOND * dt).clamp(-FRAC_PI_2, FRAC_PI_2);
+        transform.rotation = Quat::from_euler(EulerRot::ZYX, 0.0, state.yaw, state.pitch);
     }
-    if held([KeyCode::ArrowUp, KeyCode::KeyW]) {
-        transform.rotate_local_x(1.2 * dt);
-    }
-    if held([KeyCode::ArrowDown, KeyCode::KeyS]) {
-        transform.rotate_local_x(-1.2 * dt);
-    }
-
-    let mut drift = Vec3::ZERO;
-    if keys.pressed(KeyCode::KeyE) {
-        drift += *transform.forward();
-    }
-    if keys.pressed(KeyCode::KeyQ) {
-        drift -= *transform.forward();
-    }
-    if keys.pressed(KeyCode::Space) {
-        drift += Vec3::Y;
-    }
-    if keys.pressed(KeyCode::ShiftLeft) {
-        drift -= Vec3::Y;
-    }
-    transform.translation += drift.normalize_or_zero() * 90.0 * dt;
 }
 
 fn heightfield_mesh(bed: &Staircase, cells: u32, bounds_min: Vec2, size: Vec2) -> Mesh {

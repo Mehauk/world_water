@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use bevy::{
     camera::primitives::Aabb,
+    camera_controller::free_camera::{FreeCamera, FreeCameraPlugin},
     core_pipeline::tonemapping::Tonemapping,
     gltf::{
         GltfExtras, GltfMaterialExtras, GltfMaterialName, GltfMeshExtras, GltfMeshName,
@@ -25,6 +26,7 @@ fn main() {
         .add_plugins(WaterPlugin)
         .add_plugins(BoatPlugin)
         .add_plugins(DemoPlugin)
+        .add_plugins(FreeCameraPlugin)
         .add_plugins(MaterialPlugin::<SkyMaterial>::default())
         .add_plugins(MaterialPlugin::<WetSandMaterial>::default())
         .insert_resource(GlobalAmbientLight {
@@ -81,6 +83,11 @@ fn spawn_view(
             ..default()
         }),
         DemoCamera,
+        FreeCamera {
+            walk_speed: 25.0,
+            run_speed: 120.0,
+            ..default()
+        },
         Transform::from_xyz(-390.0, 215.0, 390.0).looking_at(Vec3::new(20.0, 0.0, -20.0), Vec3::Y),
     ));
 

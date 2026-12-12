@@ -8,8 +8,10 @@ license = "MIT OR Apache-2.0"
 [features]
 demo = [
     "dep:bevy_brp_extras",
+    "bevy/bevy_camera_controller",
     "bevy/bevy_window",
     "bevy/bevy_winit",
+    "bevy/free_camera",
     "bevy/jpeg",
     "bevy/multi_threaded",
     "bevy/png",
