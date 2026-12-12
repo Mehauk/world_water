@@ -22,6 +22,7 @@ pub mod bodies;
 pub mod flow_edit;
 pub mod flood;
 pub mod physics;
+pub mod quality;
 pub mod weather;
 
 pub use bodies::{
@@ -34,6 +35,7 @@ pub use physics::{
     FloatingHull, HullEmission, WaterQuery, WaterSample, beer_lambert, light_shaft_intensity,
     step_hull, submerged_at,
 };
+pub use quality::{PassBudget, WaterQuality, WaterQualityConfig, vram_bytes};
 pub use weather::{WeatherState, gerstner_steepness_sum, gerstner_wave};
 
 pub trait SeaBed {
