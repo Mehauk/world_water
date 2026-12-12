@@ -27,7 +27,7 @@ pub use bodies::{
     WaterBodies, WaterBody, WaterBodyId, WaterBodyKind, WaterBodyMaterial, WaveSpectrumWeights,
 };
 pub use flow_edit::{FlowBrush, FlowEdit, FlowEditLayer, FlowGrid, FlowSpline};
-pub use flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams};
+pub use flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams, SweFloodField};
 
 pub trait SeaBed {
     fn ground_height(&self, x: f32, z: f32) -> f32;

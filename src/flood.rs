@@ -2,6 +2,10 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
+use bevy_shader_kit::swe::{
+    SWEGrid, SWEParams, SWEParticleParams, SWEParticles, swe_compact_particles,
+    swe_step_with_particles,
+};
 use bevy_shader_kit::{WorldGridSpec, smoothstep};
 
 use crate::{SeaBed, SeaState};
@@ -583,6 +587,274 @@ impl FloodField {
     }
 }
 
+
+const SWE_SUBSTEPS: usize = 4;
+
+pub struct SweFloodField {
+    pub resolution: UVec2,
+    pub bounds_min: Vec2,
+    pub inv_size: Vec2,
+    cell: Vec2,
+    grid: SWEGrid,
+    particles: SWEParticles,
+    soil: Vec<f32>,
+    sea: Vec<bool>,
+    probed: f32,
+    changed: bool,
+    revision: u64,
+}
+
+impl Default for SweFloodField {
+    fn default() -> Self {
+        Self {
+            resolution: UVec2::ZERO,
+            bounds_min: Vec2::ZERO,
+            inv_size: Vec2::ZERO,
+            cell: Vec2::ONE,
+            grid: SWEGrid::new(0, 0, SWEParams::default()),
+            particles: SWEParticles::new(
+                &SWEGrid::new(0, 0, SWEParams::default()),
+                SWEParticleParams::default(),
+            ),
+            soil: Vec::new(),
+            sea: Vec::new(),
+            probed: f32::NEG_INFINITY,
+            changed: false,
+            revision: 0,
+        }
+    }
+}
+
+impl SweFloodField {
+    pub fn new(resolution: UVec2, bounds_min: Vec2, size: Vec2) -> Self {
+        let resolution = resolution.max(UVec2::splat(1));
+        let count = resolution.x as usize * resolution.y as usize;
+        let cell = size / resolution.as_vec2();
+        let params = SWEParams {
+            texel: cell.x,
+            ..default()
+        };
+        let grid = SWEGrid::new(resolution.x as usize, resolution.y as usize, params);
+        let particles = SWEParticles::new(&grid, SWEParticleParams::default());
+        Self {
+            resolution,
+            bounds_min,
+            inv_size: Vec2::splat(1.0) / size,
+            cell,
+            grid,
+            particles,
+            soil: vec![0.0; count],
+            sea: vec![false; count],
+            probed: f32::NEG_INFINITY,
+            changed: false,
+            revision: 0,
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn depths(&self) -> &[f32] {
+        &self.grid.depth
+    }
+
+    pub fn wetness(&self) -> &[f32] {
+        &self.soil
+    }
+
+    pub fn render_depths(&self) -> Vec<f32> {
+        self.grid.depth.iter().map(|depth| depth.max(0.0)).collect()
+    }
+
+    pub fn is_simulated(&self) -> bool {
+        !self.grid.depth.is_empty()
+    }
+
+    pub fn reset(&mut self, bed: &dyn SeaBed, sea_level: f32) {
+        self.probe(bed, sea_level);
+        self.seed_sea();
+        for index in 0..self.grid.depth.len() {
+            self.grid.depth[index] = if self.sea[index] {
+                (sea_level - self.grid.terrain[index]).max(0.0)
+            } else {
+                0.0
+            };
+            self.grid.velocity[index] = Vec2::ZERO;
+            self.soil[index] = if self.sea[index] { 1.0 } else { 0.0 };
+        }
+        self.particles = SWEParticles::new(&self.grid, SWEParticleParams::default());
+        self.revision += 1;
+    }
+
+    pub fn step(&mut self, bed: &dyn SeaBed, sea_level: f32, dt: f32) {
+        if self.grid.depth.is_empty() || dt <= 0.0 {
+            return;
+        }
+        let dt = dt.min(MAX_STEP);
+        self.changed = false;
+        if (sea_level - self.probed).abs() > PROBE_SLACK {
+            self.probe(bed, sea_level);
+            self.seed_sea();
+            self.changed = true;
+        }
+        let rain = vec![0.0; self.grid.depth.len()];
+        self.grid.params.time_step = dt / SWE_SUBSTEPS as f32;
+        for _ in 0..SWE_SUBSTEPS {
+            swe_step_with_particles(&mut self.grid, &mut self.particles, &rain);
+            self.hold_to_sea(sea_level);
+        }
+        swe_compact_particles(&mut self.particles);
+        self.soak(dt);
+        if self.changed {
+            self.revision += 1;
+        }
+    }
+
+    pub fn rain(&mut self, rate: f32, dt: f32) {
+        if self.grid.depth.is_empty() || rate <= 0.0 || dt <= 0.0 {
+            return;
+        }
+        let added = rate * dt;
+        for index in 0..self.grid.depth.len() {
+            if !self.sea[index] {
+                self.grid.depth[index] += added;
+            }
+        }
+        self.revision += 1;
+    }
+
+    pub fn pour_at(&mut self, x: f32, z: f32, depth: f32) {
+        if self.grid.depth.is_empty() || depth <= 0.0 {
+            return;
+        }
+        let index = self.spec().cell_index(x, z);
+        self.grid.depth[index] += depth;
+        self.revision += 1;
+    }
+
+    pub fn depth_at(&self, x: f32, z: f32) -> f32 {
+        if self.grid.depth.is_empty() {
+            return 0.0;
+        }
+        self.spec().sample_bilinear(&self.grid.depth, x, z)
+    }
+
+    pub fn surface_at(
+        &self,
+        sea: &SeaState,
+        bed: &dyn SeaBed,
+        x: f32,
+        z: f32,
+        time: f32,
+    ) -> Option<f32> {
+        if !self.is_simulated() {
+            return sea.flooded_surface_height_at(bed, x, z, time);
+        }
+        let depth = self.depth_at(x, z);
+        if depth <= FLOOD_DRY_DEPTH {
+            return None;
+        }
+        let swell = if self.sea[self.cell_at(x, z)] {
+            sea.swell_displacement_at(bed, x, z, time)
+        } else {
+            sea.inland_swell_displacement_at(bed, x, z, time)
+        };
+        Some(bed.ground_height(x, z) + depth + swell)
+    }
+
+    fn spec(&self) -> WorldGridSpec {
+        WorldGridSpec {
+            resolution: self.resolution,
+            bounds_min: self.bounds_min,
+            inv_size: self.inv_size,
+            cell: self.cell,
+        }
+    }
+
+    fn cell_at(&self, x: f32, z: f32) -> usize {
+        let origin = self.spec().corner_pos(x, z);
+        origin.y as usize * self.resolution.x as usize + origin.x as usize
+    }
+
+    fn probe(&mut self, bed: &dyn SeaBed, sea_level: f32) {
+        self.probed = sea_level;
+        let width = self.resolution.x as usize;
+        for iz in 0..self.resolution.y {
+            for ix in 0..self.resolution.x {
+                let x = self.bounds_min.x + (ix as f32 + 0.5) * self.cell.x;
+                let z = self.bounds_min.y + (iz as f32 + 0.5) * self.cell.y;
+                self.grid.terrain[iz as usize * width + ix as usize] = bed.ground_height(x, z);
+            }
+        }
+    }
+
+    fn seed_sea(&mut self) {
+        self.sea.iter_mut().for_each(|cell| *cell = false);
+        let width = self.resolution.x as usize;
+        let height = self.resolution.y as usize;
+        let mut frontier: VecDeque<usize> = VecDeque::new();
+        for index in 0..self.sea.len() {
+            let ix = index % width;
+            let iz = index / width;
+            let border = ix == 0 || iz == 0 || ix + 1 == width || iz + 1 == height;
+            if border && self.grid.terrain[index] <= self.probed {
+                self.sea[index] = true;
+                frontier.push_back(index);
+            }
+        }
+        while let Some(here) = frontier.pop_front() {
+            let ix = here % width;
+            let iz = here / width;
+            if ix + 1 < width {
+                self.admit(here + 1, &mut frontier);
+            }
+            if ix > 0 {
+                self.admit(here - 1, &mut frontier);
+            }
+            if iz + 1 < height {
+                self.admit(here + width, &mut frontier);
+            }
+            if iz > 0 {
+                self.admit(here - width, &mut frontier);
+            }
+        }
+    }
+
+    fn admit(&mut self, index: usize, frontier: &mut VecDeque<usize>) {
+        if !self.sea[index] && self.grid.terrain[index] <= self.probed {
+            self.sea[index] = true;
+            frontier.push_back(index);
+        }
+    }
+
+    fn hold_to_sea(&mut self, sea_level: f32) {
+        for index in 0..self.grid.depth.len() {
+            if !self.sea[index] {
+                continue;
+            }
+            let target = (sea_level - self.grid.terrain[index]).max(0.0);
+            if (self.grid.depth[index] - target).abs() > SETTLE_EPSILON {
+                self.changed = true;
+            }
+            self.grid.depth[index] = target;
+        }
+    }
+
+    fn soak(&mut self, dt: f32) {
+        for index in 0..self.soil.len() {
+            let soil = if self.grid.depth[index] > 0.0 {
+                (self.soil[index] + SOAK_RATE * dt).min(1.0)
+            } else {
+                (self.soil[index] - SOIL_DRY_RATE * dt).max(0.0)
+            };
+            if (soil - self.soil[index]).abs() > SETTLE_EPSILON {
+                self.changed = true;
+            }
+            self.soil[index] = soil;
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1404,6 +1676,86 @@ mod tests {
             "the rising tide claims the ground it has covered"
         );
         assert_eq!(field.wetness()[inland], 1.0, "and saturates the sand under it");
+    }
+
+    fn swe_bowl() -> (SweFloodField, Bowl) {
+        let bed = Bowl;
+        let mut field =
+            SweFloodField::new(UVec2::new(8, 1), Vec2::new(-4.0, 0.0), Vec2::splat(8.0));
+        field.reset(&bed, -5.0);
+        (field, bed)
+    }
+
+    fn swe_walled_sea(basin_spill: f32) -> (SweFloodField, WalledSea) {
+        let bed = WalledSea { basin_spill };
+        let mut field = SweFloodField::new(
+            UVec2::new(80, 5),
+            Vec2::new(-20.0, -1.25),
+            Vec2::new(40.0, 2.5),
+        );
+        field.reset(&bed, 0.0);
+        (field, bed)
+    }
+
+    #[test]
+    fn the_swe_field_keeps_what_it_is_poured() {
+        let (mut field, bed) = swe_bowl();
+        field.pour_at(-2.5, 0.5, 0.6);
+        let poured: f32 = field.depths().iter().sum();
+        for _ in 0..(60 * 64) {
+            field.step(&bed, -5.0, 1.0 / 64.0);
+        }
+        let held: f32 = field.depths().iter().sum();
+        assert!(
+            (held - poured).abs() < poured * 1.0e-3,
+            "the swe field moves water around without losing it: {poured} {held}"
+        );
+        assert!(
+            field.depth_at(-2.5, 0.5) < 0.6,
+            "the puddle flattened out instead of sitting where it fell"
+        );
+    }
+
+    #[test]
+    fn the_swe_field_holds_the_sea_at_its_level() {
+        let (mut field, bed) = swe_walled_sea(2.0);
+        for _ in 0..(10 * 64) {
+            field.step(&bed, 0.0, 1.0 / 64.0);
+        }
+        assert!(
+            (field.depth_at(-15.0, 0.5) - 2.0).abs() < 0.01,
+            "the sea holds its level: {}",
+            field.depth_at(-15.0, 0.5)
+        );
+        assert_eq!(field.depth_at(10.0, 0.5), 0.0, "the walled basin stays dry");
+    }
+
+    #[test]
+    fn the_swe_field_rains_on_land_only() {
+        let (mut field, _) = swe_walled_sea(2.0);
+        let sea_before = field.depth_at(-15.0, 0.5);
+        field.rain(0.01, 1.0);
+        assert!(field.depth_at(10.0, 0.5) > 0.0, "rain pools on the dry basin");
+        assert_eq!(field.depth_at(-15.0, 0.5), sea_before, "the sea ignores rain");
+    }
+
+    #[test]
+    fn the_swe_field_marks_only_real_changes() {
+        let bed = Puddle {
+            ground: 1.0,
+            spill: 1.0,
+        };
+        let mut field = SweFloodField::new(UVec2::splat(1), Vec2::ZERO, Vec2::splat(1.0));
+        field.reset(&bed, 0.0);
+        let settled = field.revision();
+        field.step(&bed, 0.0, 1.0 / 60.0);
+        assert_eq!(
+            field.revision(),
+            settled,
+            "a settled field has nothing to repaint"
+        );
+        field.pour_at(0.5, 0.5, 0.5);
+        assert!(field.revision() > settled, "a pour marks the field");
     }
 
     fn front_arrivals(field: &mut FloodField, bed: &dyn SeaBed, centre: usize) -> [f32; 6] {
