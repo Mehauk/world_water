@@ -20,6 +20,8 @@ use bevy_shader_kit::{
 pub mod bake;
 pub mod boat;
 pub mod bodies;
+#[cfg(feature = "demo")]
+pub mod demo;
 pub mod flow_edit;
 pub mod flood;
 pub mod physics;
