@@ -22,6 +22,7 @@ pub mod bodies;
 pub mod flow_edit;
 pub mod flood;
 pub mod physics;
+pub mod weather;
 
 pub use bodies::{
     BodyOverrideChannels, LocalReflectionSphere, MAX_WATER_BODY_MATERIALS, OceanExclusionZone,
@@ -32,6 +33,7 @@ pub use flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams, SweFloodField};
 pub use physics::{
     FloatingHull, HullEmission, WaterQuery, WaterSample, step_hull,
 };
+pub use weather::{WeatherState, gerstner_steepness_sum, gerstner_wave};
 
 pub trait SeaBed {
     fn ground_height(&self, x: f32, z: f32) -> f32;
