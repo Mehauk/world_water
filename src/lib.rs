@@ -19,12 +19,14 @@ use bevy_shader_kit::{
 
 pub mod bake;
 pub mod bodies;
+pub mod flow_edit;
 pub mod flood;
 
 pub use bodies::{
     BodyOverrideChannels, LocalReflectionSphere, MAX_WATER_BODY_MATERIALS, OceanExclusionZone,
     WaterBodies, WaterBody, WaterBodyId, WaterBodyKind, WaterBodyMaterial, WaveSpectrumWeights,
 };
+pub use flow_edit::{FlowBrush, FlowEdit, FlowEditLayer, FlowGrid, FlowSpline};
 pub use flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams};
 
 pub trait SeaBed {
