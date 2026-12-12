@@ -109,9 +109,98 @@ pub fn gerstner_steepness_sum(waves: &[SwellWave]) -> f32 {
         .sum()
 }
 
+impl WeatherState {
+    pub fn fft_spectrum(
+        &self,
+        resolution: usize,
+        tile_size: f32,
+        loop_period: f32,
+    ) -> bevy_shader_kit::gpu_fft::WindSpectrum {
+        bevy_shader_kit::gpu_fft::WindSpectrum {
+            resolution,
+            tile_size,
+            wind_speed: self.wind_speed,
+            wind_direction: self.wind_direction,
+            gamma: 3.3,
+            loop_period,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_weather_drives_the_whole_surface_pipeline() {
+        use bevy_shader_kit::gpu_fft::{spectrum_variance, synthesize};
+        use bevy_shader_kit::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
+        use crate::bodies::WaterBodyId;
+        use crate::physics::{FloatingHull, WaterQuery, WaterSample, step_hull};
+
+        let calm = WeatherState { wind_speed: 4.0, ..Default::default() };
+        let storm = WeatherState { wind_speed: 16.0, ..Default::default() };
+        let calm_spec = calm.fft_spectrum(64, 64.0, 240.0);
+        let storm_spec = storm.fft_spectrum(64, 64.0, 240.0);
+        assert!(
+            spectrum_variance(&storm_spec) > spectrum_variance(&calm_spec),
+            "a storm must carry more swell than a breeze"
+        );
+
+        let field = synthesize(&storm_spec, 2.0, 3);
+        let n = 64usize;
+        let heights = field.height;
+        let at = |p: Vec2| -> f32 {
+            let x = (p.x as usize) % n;
+            let y = (p.y as usize) % n;
+            heights[y * n + x]
+        };
+        let mut query = WaterQuery::new();
+        let swell_grid = heights.clone();
+        query.push(move |p| {
+            let x = (p.x as usize) % n;
+            let y = (p.y as usize) % n;
+            Some(WaterSample {
+                surface: swell_grid[y * n + x],
+                normal: Vec3::Z,
+                velocity: Vec3::ZERO,
+                depth: 5.0,
+                body: WaterBodyId::OCEAN,
+            })
+        });
+
+        let swell = heights.iter().fold(0.0f32, |acc, h| acc.max(h.abs()));
+        assert!(swell > 0.01, "the storm synthesizes visible swell: {swell}");
+        let (peak, peak_h) = heights
+            .iter()
+            .enumerate()
+            .fold((0usize, f32::MIN), |acc, (i, h)| if *h > acc.1 { (i, *h) } else { acc });
+        let crest = vec2((peak % n) as f32 + 0.5, (peak / n) as f32 + 0.5);
+        let mut hull = FloatingHull::new(500.0, 1.0);
+        hull.drag_coefficient = 200.0;
+        hull.position = vec3(crest.x, crest.y, 0.0);
+        for _ in 0..1800 {
+            step_hull(&mut hull, &query, Some(crest), 1.0 / 60.0);
+        }
+        assert!(
+            (hull.position.z - at(crest)).abs() < 0.05,
+            "the hull settles on the synthesized swell crest: z {} vs surface {}",
+            hull.position.z,
+            at(crest)
+        );
+
+        hull.velocity.z = -2.0;
+        let emission = step_hull(&mut hull, &query, Some(crest), 1.0 / 60.0);
+        let strength = emission.stamp.expect("a descending hull near the player stamps").1;
+        let mut waves = SurfaceWaveField::new(32, SurfaceWaveParams::default());
+        waves.stamp(4, 4, strength);
+        let mut ripple = 0.0f32;
+        for _ in 0..120 {
+            waves.step();
+            ripple = ripple.max(waves.sample(IVec2::new(10, 4)).abs());
+        }
+        assert!(ripple > 1.0e-4, "the hull's stamp radiates through the surface wave field: {ripple}");
+    }
 
     #[test]
     fn the_beaufort_scale_tracks_wind_speed() {
