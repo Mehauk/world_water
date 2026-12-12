@@ -18,6 +18,7 @@ use bevy_shader_kit::{
 };
 
 pub mod bake;
+pub mod boat;
 pub mod bodies;
 pub mod flow_edit;
 pub mod flood;
