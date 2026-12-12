@@ -170,10 +170,56 @@ pub fn step_hull(
     emission
 }
 
+pub fn submerged_at(camera: Vec3, query: &WaterQuery) -> Option<(f32, WaterBodyId)> {
+    let sample = query.sample(camera.truncate())?;
+    if camera.z < sample.surface {
+        Some((sample.surface - camera.z, sample.body))
+    } else {
+        None
+    }
+}
+
+pub fn beer_lambert(extinction: Vec3, depth: f32) -> Vec3 {
+    (-extinction * depth).exp()
+}
+
+pub fn light_shaft_intensity(depth: f32, sun_dot_view: f32, anisotropy: f32, range: f32) -> f32 {
+    sun_dot_view.max(0.0).powf(anisotropy.max(1.0)) * (-depth / range.max(0.1)).exp()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy_shader_kit::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
+
+    #[test]
+    fn the_mountain_lake_diving_transition_reads_its_own_body() {
+        let mut query = WaterQuery::new();
+        query.push(|_| {
+            Some(WaterSample {
+                surface: 40.0,
+                normal: Vec3::Z,
+                velocity: Vec3::ZERO,
+                depth: 12.0,
+                body: WaterBodyId(3),
+            })
+        });
+        let diving = submerged_at(vec3(0.0, 0.0, 35.0), &query)
+            .expect("a camera below the +40 m surface is submerged");
+        assert!((diving.0 - 5.0).abs() < 1.0e-5);
+        assert_eq!(diving.1, WaterBodyId(3));
+        assert!(submerged_at(vec3(0.0, 0.0, 45.0), &query).is_none());
+    }
+
+    #[test]
+    fn light_shafts_decay_with_depth_and_face_the_sun() {
+        let t = beer_lambert(vec3(0.5, 1.0, 2.0), 3.0);
+        assert!(t.z < t.y && t.y < t.x && t.x > 0.0 && t.x < 1.0);
+        let near = light_shaft_intensity(1.0, 0.9, 8.0, 12.0);
+        let far = light_shaft_intensity(10.0, 0.9, 8.0, 12.0);
+        let away = light_shaft_intensity(1.0, -0.5, 8.0, 12.0);
+        assert!(near > far && near > away && away >= 0.0);
+    }
 
     fn flowing(water: Vec3, surface: f32) -> WaterQuery {
         let mut query = WaterQuery::new();

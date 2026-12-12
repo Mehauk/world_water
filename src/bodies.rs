@@ -104,6 +104,14 @@ impl LocalReflectionSphere {
     pub fn is_active(&self) -> bool {
         self.radius > 0.0
     }
+
+    pub fn corrected_eye(&self, eye: Vec3, view_dir: Vec3) -> Vec3 {
+        let ec = eye - self.center;
+        let f = view_dir.dot(ec);
+        let g = ec.dot(ec) - self.radius * self.radius;
+        let t = (f * f - g).max(0.0).sqrt() - f;
+        ec + view_dir * t
+    }
 }
 
 #[repr(C)]
@@ -326,6 +334,22 @@ mod tests {
         let mut body = WaterBody::new(WaterBodyId(id), kind, format!("body{id}"));
         body.bounds = (min, max);
         body
+    }
+
+    #[test]
+    fn the_sphere_correction_hits_the_probe_surface() {
+        let sphere = LocalReflectionSphere { center: vec3(10.0, 20.0, 5.0), radius: 2.0 };
+        let from_centre = sphere.corrected_eye(sphere.center, Vec3::Y);
+        assert!(
+            (from_centre.length() - 2.0).abs() < 1.0e-5,
+            "from the centre the corrected vector has radius length: {from_centre}"
+        );
+        let above = sphere.corrected_eye(sphere.center + vec3(0.0, 0.0, 10.0), -Vec3::Z);
+        assert!(
+            (above.z + 2.0).abs() < 1.0e-5,
+            "looking straight down projects onto the far side: {above}"
+        );
+        assert!((above.length() - 2.0).abs() < 1.0e-5);
     }
 
     #[test]

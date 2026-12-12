@@ -31,7 +31,8 @@ pub use bodies::{
 pub use flow_edit::{FlowBrush, FlowEdit, FlowEditLayer, FlowGrid, FlowSpline};
 pub use flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams, SweFloodField};
 pub use physics::{
-    FloatingHull, HullEmission, WaterQuery, WaterSample, step_hull,
+    FloatingHull, HullEmission, WaterQuery, WaterSample, beer_lambert, light_shaft_intensity,
+    step_hull, submerged_at,
 };
 pub use weather::{WeatherState, gerstner_steepness_sum, gerstner_wave};
 
