@@ -2,7 +2,7 @@ use bevy::{
     prelude::*,
     render::render_resource::ShaderType,
 };
-use bevy_shader_kit::{WaterCaustics, WaterDye, WaterOptics};
+use crate::{WaterCaustics, WaterDye, WaterOptics};
 
 pub const MAX_WATER_BODY_MATERIALS: usize = 256;
 

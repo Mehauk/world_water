@@ -12,7 +12,10 @@ use bevy::{
     pbr::MaterialPlugin,
     prelude::*,
 };
-use bevy_shader_kit::{ShaderKitPlugin, SkyAtmosphere, SkyExt, SkyMaterial, WetSandMaterial};
+use bevy_shader_kit::{
+    ShaderKitPlugin, SkyAtmosphere, SkyExt, SkyMaterial, TerrainKitPlugin, WaterKitPlugin,
+    WetSandMaterial,
+};
 use world_water::WaterPlugin;
 use world_water::boat::BoatPlugin;
 use world_water::demo::{DemoCamera, DemoPlugin};
@@ -23,6 +26,8 @@ fn main() {
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(asset_plugin))
         .add_plugins(ShaderKitPlugin)
+        .add_plugins(WaterKitPlugin)
+        .add_plugins(TerrainKitPlugin)
         .add_plugins(WaterPlugin)
         .add_plugins(BoatPlugin)
         .add_plugins(DemoPlugin)

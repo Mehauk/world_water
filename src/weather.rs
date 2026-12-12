@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use bevy_shader_kit::SwellWave;
+use crate::SwellWave;
 
 pub const GRAVITY: f32 = 9.81;
 pub const AIR_WATER_DENSITY_RATIO: f32 = 0.0012;
@@ -115,8 +115,8 @@ impl WeatherState {
         resolution: usize,
         tile_size: f32,
         loop_period: f32,
-    ) -> bevy_shader_kit::gpu_fft::WindSpectrum {
-        bevy_shader_kit::gpu_fft::WindSpectrum {
+    ) -> crate::gpu_fft::WindSpectrum {
+        crate::gpu_fft::WindSpectrum {
             resolution,
             tile_size,
             wind_speed: self.wind_speed,
@@ -133,8 +133,8 @@ mod tests {
 
     #[test]
     fn the_weather_drives_the_whole_surface_pipeline() {
-        use bevy_shader_kit::gpu_fft::{spectrum_variance, synthesize};
-        use bevy_shader_kit::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
+        use crate::gpu_fft::{spectrum_variance, synthesize};
+        use crate::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
         use crate::bodies::WaterBodyId;
         use crate::physics::{FloatingHull, WaterQuery, WaterSample, step_hull};
 

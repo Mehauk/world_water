@@ -9,24 +9,63 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use bevy_shader_kit::{
-    COAST_SLOPE_FLOOR, COAST_WOBBLE, FftBakeReceiver, FftSwellField, FftWaterTextures,
-    SdfVolume, SwellSet, SwellWave, WaterCaustics, WaterCoast, WaterDetail, WaterDye,
-    WaterMaterial, WaterMaterialExt, WaterOptics, WaterParams, WetSandMaterial,
-    fft_derivatives_image, fft_displacement_image, fft_placeholder_image, lerp,
-    shore_vert_damp, spawn_fft_bake,
+use bevy::{
+    asset::embedded_asset,
+    pbr::MaterialPlugin,
+    shader::load_shader_library,
 };
-
+use bevy_shader_kit::{PostProcessPlugin, SdfVolume, lerp, sync_dynamic_params_for};
 pub mod bake;
+pub mod blueprint;
 pub mod boat;
 pub mod bodies;
 #[cfg(feature = "demo")]
 pub mod demo;
+pub mod fft;
 pub mod flow_edit;
 pub mod flood;
+pub mod gpu_fft;
+pub mod height_capture;
+pub mod hex_tiling;
+pub mod lbm_bake;
+pub mod lean;
 pub mod physics;
 pub mod quality;
+pub mod surface_waves;
+pub mod swe;
+pub mod underwater;
+pub mod water;
+pub mod water_mesh;
+pub mod water_prepass;
+pub mod water_vt;
 pub mod weather;
+
+pub use blueprint::water_blueprint;
+pub use fft::*;
+pub use height_capture::*;
+pub use hex_tiling::*;
+pub use lbm_bake::*;
+pub use lean::*;
+pub use surface_waves::*;
+pub use swe::*;
+pub use underwater::*;
+pub use water::*;
+pub use water_prepass::*;
+pub use water_vt::*;
+
+include!("generated_shaders.rs");
+
+pub struct WaterKitPlugin;
+
+impl Plugin for WaterKitPlugin {
+    fn build(&self, app: &mut App) {
+        register_water_shaders(app);
+
+        app.add_plugins(MaterialPlugin::<WaterMaterial>::default())
+            .add_plugins(PostProcessPlugin::<UnderwaterPostProcess>::default())
+            .add_systems(Update, sync_dynamic_params_for::<WaterMaterial>);
+    }
+}
 
 pub use bodies::{
     BodyOverrideChannels, LocalReflectionSphere, MAX_WATER_BODY_MATERIALS, OceanExclusionZone,
@@ -67,11 +106,6 @@ pub struct SeaViewer {
 #[derive(Resource)]
 pub struct WaterSurface {
     pub material: Handle<WaterMaterial>,
-}
-
-#[derive(Resource)]
-pub struct WetSandSurface {
-    pub material: Handle<WetSandMaterial>,
 }
 
 #[derive(Resource)]
@@ -842,7 +876,6 @@ impl Plugin for WaterPlugin {
                     sync_water_clipmap,
                     align_sea_ring_holes,
                     sync_water_params,
-                    sync_wetness,
                 )
                     .chain(),
             );
@@ -1113,26 +1146,6 @@ fn sync_water_params(
     }
 }
 
-fn sync_wetness(
-    sea_state: Res<SeaState>,
-    surface: Option<Res<WetSandSurface>>,
-    mut materials: ResMut<Assets<WetSandMaterial>>,
-) {
-    let Some(surface) = surface else {
-        return;
-    };
-    let Some(mut material) = materials.get_mut(&surface.material) else {
-        return;
-    };
-    let enabled = sea_state.wetness_enabled;
-    material.extension.wetness.height = if enabled {
-        sea_state.wetness_height
-    } else {
-        f32::MIN
-    };
-    material.extension.wetness.map_gain = if enabled { 1.0 } else { 0.0 };
-}
-
 pub fn flip_material_flag(
     surface: Option<&WaterSurface>,
     materials: &mut Assets<WaterMaterial>,
@@ -1150,7 +1163,6 @@ pub fn flip_material_flag(
 mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
-    use bevy_shader_kit::{WetSandExt, bake_band, FftBandConfig};
 
     struct FlatShore {
         ground: f32,
@@ -1574,35 +1586,6 @@ mod tests {
                 0.2
             );
         }
-    }
-
-    #[test]
-    fn wetness_off_writes_no_wetness() {
-        let mut materials = Assets::<WetSandMaterial>::default();
-        let handle = materials.add(WetSandMaterial {
-            base: StandardMaterial::default(),
-            extension: WetSandExt::default(),
-        });
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .insert_resource(SeaState {
-                wetness_height: 3.0,
-                wetness_enabled: false,
-                ..default()
-            })
-            .insert_resource(WetSandSurface {
-                material: handle.clone(),
-            })
-            .insert_resource(materials)
-            .add_systems(Update, sync_wetness);
-        app.update();
-        let material = app
-            .world()
-            .resource::<Assets<WetSandMaterial>>()
-            .get(&handle)
-            .unwrap();
-        assert_eq!(material.extension.wetness.height, f32::MIN);
-        assert_eq!(material.extension.wetness.map_gain, 0.0);
     }
 
     #[test]

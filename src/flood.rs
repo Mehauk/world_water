@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
-use bevy_shader_kit::swe::{
+use crate::swe::{
     SWEGrid, SWEParams, SWEParticleParams, SWEParticles, swe_compact_particles,
     swe_step_with_particles,
 };

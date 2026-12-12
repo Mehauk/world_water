@@ -1,6 +1,6 @@
 use bevy::prelude::*;
-use bevy_shader_kit::WakeSurge;
-use bevy_shader_kit::water_prepass::normal_from_gradient;
+use crate::WakeSurge;
+use crate::water_prepass::normal_from_gradient;
 
 use crate::bodies::WaterBodyId;
 
@@ -190,7 +190,7 @@ pub fn light_shaft_intensity(depth: f32, sun_dot_view: f32, anisotropy: f32, ran
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_shader_kit::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
+    use crate::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
 
     #[test]
     fn the_mountain_lake_diving_transition_reads_its_own_body() {
