@@ -629,7 +629,7 @@ mod tests {
 
     #[test]
     fn the_shader_clip_counts_four_dry_taps() {
-        let source = include_str!("shaders/water/vt.wesl");
+        let source = include_str!("../shaders/water/vt.wesl");
         assert!(source.contains("vt_dry_count(taps.values) == 4u"));
     }
 

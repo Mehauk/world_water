@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
-use crate::swe::{
+use crate::simulation::swe::{
     SWEGrid, SWEParams, SWEParticleParams, SWEParticles, swe_compact_particles,
     swe_step_with_particles,
 };
@@ -405,16 +405,28 @@ impl FloodField {
                 let held = self.flux[here];
                 let mut pipes = [0.0; PIPES];
                 if ix + 1 < width {
-                    pipes[EAST] = accelerate(held[EAST], gamma, kick_x, surface - self.surface(here + 1));
+                    pipes[EAST] =
+                        accelerate(held[EAST], gamma, kick_x, surface - self.surface(here + 1));
                 }
                 if ix > 0 {
-                    pipes[WEST] = accelerate(held[WEST], gamma, kick_x, surface - self.surface(here - 1));
+                    pipes[WEST] =
+                        accelerate(held[WEST], gamma, kick_x, surface - self.surface(here - 1));
                 }
                 if iz + 1 < height {
-                    pipes[SOUTH] = accelerate(held[SOUTH], gamma, kick_z, surface - self.surface(here + width));
+                    pipes[SOUTH] = accelerate(
+                        held[SOUTH],
+                        gamma,
+                        kick_z,
+                        surface - self.surface(here + width),
+                    );
                 }
                 if iz > 0 {
-                    pipes[NORTH] = accelerate(held[NORTH], gamma, kick_z, surface - self.surface(here - width));
+                    pipes[NORTH] = accelerate(
+                        held[NORTH],
+                        gamma,
+                        kick_z,
+                        surface - self.surface(here - width),
+                    );
                 }
                 if ix + 1 < width && iz + 1 < height {
                     pipes[SOUTH_EAST] = accelerate(
@@ -586,7 +598,6 @@ impl FloodField {
         }
     }
 }
-
 
 const SWE_SUBSTEPS: usize = 4;
 
@@ -1108,7 +1119,10 @@ mod tests {
                 corner = k;
             }
         }
-        assert!(axis > 0 && corner > 0, "the front travelled: {axis} {corner}");
+        assert!(
+            axis > 0 && corner > 0,
+            "the front travelled: {axis} {corner}"
+        );
         let along_axis = axis as f32;
         let along_corner = corner as f32 * std::f32::consts::SQRT_2;
         assert!(
@@ -1192,11 +1206,11 @@ mod tests {
             "rain pools on the dry basin"
         );
         assert_eq!(
-            field.depth_at(-15.0, 0.5), sea_before,
+            field.depth_at(-15.0, 0.5),
+            sea_before,
             "the sea does not care about rain"
         );
     }
-
 
     #[test]
     fn a_shore_the_tide_drains_is_reweted_when_the_tide_returns() {
@@ -1236,7 +1250,11 @@ mod tests {
     fn a_basin_starts_dry_below_its_sill() {
         let (field, _) = walled_sea(2.0);
         assert!(field.depth_at(-15.0, 0.5) > 1.0, "the open sea is full");
-        assert_eq!(field.depth_at(10.0, 0.5), 0.0, "the walled basin holds nothing");
+        assert_eq!(
+            field.depth_at(10.0, 0.5),
+            0.0,
+            "the walled basin holds nothing"
+        );
     }
 
     #[test]
@@ -1287,7 +1305,10 @@ mod tests {
         let near = field.depth_at(1.0, 0.5);
         let far = field.depth_at(13.0, 0.5);
         assert!(near > 0.0, "water spilled into the basin: {near}");
-        assert!(far < near, "the front is still crossing the basin: {near} {far}");
+        assert!(
+            far < near,
+            "the front is still crossing the basin: {near} {far}"
+        );
 
         run(&mut field, &bed, 2.5, 2000.0);
         assert!(
@@ -1301,7 +1322,10 @@ mod tests {
     fn a_landlocked_basin_settles_below_the_sea_while_it_evaporates() {
         let (mut field, bed) = walled_sea(3.0);
         run(&mut field, &bed, 2.5, 2000.0);
-        assert!(field.depth_at(13.0, 0.5) > 3.0, "the basin holds real water");
+        assert!(
+            field.depth_at(13.0, 0.5) > 3.0,
+            "the basin holds real water"
+        );
 
         for _ in 0..6 {
             run(&mut field, &bed, 2.5, 5000.0);
@@ -1519,13 +1543,12 @@ mod tests {
         let (mut field, _) = dry_land();
         let settled = field.revision();
         field.pour_at(0.5, 0.5, 0.0);
-        assert_eq!(
-            field.revision(),
-            settled,
-            "pouring nothing changes nothing"
-        );
+        assert_eq!(field.revision(), settled, "pouring nothing changes nothing");
         field.pour_at(0.5, 0.5, 0.1);
-        assert!(field.revision() > settled, "a real pour is worth repainting");
+        assert!(
+            field.revision() > settled,
+            "a real pour is worth repainting"
+        );
     }
 
     #[test]
@@ -1537,7 +1560,10 @@ mod tests {
         for depth in [0.001, 0.004, 0.008, 0.015, 0.019, 0.02, 0.021, 0.05] {
             field.depths[0] = depth;
             let rendered = field.render_depths()[0];
-            assert_eq!(rendered, depth, "a film renders the water it actually holds");
+            assert_eq!(
+                rendered, depth,
+                "a film renders the water it actually holds"
+            );
             assert!(
                 rendered > previous,
                 "the render depth climbs continuously through the dry depth: {previous} -> {rendered}"
@@ -1572,7 +1598,10 @@ mod tests {
         field.depths[0] = 0.001;
         field.delta[0] = -1.0;
         field.bake_off(1.0);
-        assert_eq!(field.depths[0], 0.0, "a cell cannot give away more than it holds");
+        assert_eq!(
+            field.depths[0], 0.0,
+            "a cell cannot give away more than it holds"
+        );
     }
 
     #[test]
@@ -1605,7 +1634,10 @@ mod tests {
         let held = field.depths[0];
         assert!(held > 0.05, "rain adds to the film: {held}");
         field.bake_off(1.0);
-        assert_eq!(field.depths[0], held, "falling rain outruns what the air would take");
+        assert_eq!(
+            field.depths[0], held,
+            "falling rain outruns what the air would take"
+        );
     }
 
     #[test]
@@ -1666,7 +1698,10 @@ mod tests {
     fn a_rising_tide_folds_the_land_it_covers_into_the_sea() {
         let (mut field, bed) = shore();
         let inland = 12;
-        assert!(!field.sea[inland], "the cell starts beyond the reach of the sea");
+        assert!(
+            !field.sea[inland],
+            "the cell starts beyond the reach of the sea"
+        );
         assert!(!field.ocean[inland], "and no water covers it");
 
         field.params.evaporation = 0.0;
@@ -1675,7 +1710,11 @@ mod tests {
             field.ocean[inland],
             "the rising tide claims the ground it has covered"
         );
-        assert_eq!(field.wetness()[inland], 1.0, "and saturates the sand under it");
+        assert_eq!(
+            field.wetness()[inland],
+            1.0,
+            "and saturates the sand under it"
+        );
     }
 
     fn swe_bowl() -> (SweFloodField, Bowl) {
@@ -1735,8 +1774,15 @@ mod tests {
         let (mut field, _) = swe_walled_sea(2.0);
         let sea_before = field.depth_at(-15.0, 0.5);
         field.rain(0.01, 1.0);
-        assert!(field.depth_at(10.0, 0.5) > 0.0, "rain pools on the dry basin");
-        assert_eq!(field.depth_at(-15.0, 0.5), sea_before, "the sea ignores rain");
+        assert!(
+            field.depth_at(10.0, 0.5) > 0.0,
+            "rain pools on the dry basin"
+        );
+        assert_eq!(
+            field.depth_at(-15.0, 0.5),
+            sea_before,
+            "the sea ignores rain"
+        );
     }
 
     #[test]

@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn the_gpu_sort_shares_the_radix_geometry() {
-        let source = include_str!("../shaders/water/subd_sort.wesl");
+        let source = include_str!("../../shaders/water/subd_sort.wesl");
         assert!(source.contains("const SUBD_SORT_BUCKETS: u32 = 2048u;"));
         assert!(source.contains("const SUBD_SORT_DIGIT_BITS: u32 = 11u;"));
         assert!(source.contains("const SUBD_SORT_THREADS: u32 = 64u;"));
@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(subd_op_code(SubdOp::Merge), 0);
         assert_eq!(subd_op_code(SubdOp::Subdivide), 1);
         assert_eq!(subd_op_code(SubdOp::Keep), 2);
-        let source = include_str!("../shaders/water/subd_ocean.wesl");
+        let source = include_str!("../../shaders/water/subd_ocean.wesl");
         assert!(source.contains(&format!("const SUBD_MAX_LEVEL: u32 = {SUBD_MAX_LEVEL}u;")));
         assert!(source.contains(&format!("const SUBD_ROOT_KEY: u32 = {SUBD_ROOT_KEY}u;")));
         assert!(source.contains("const SUBD_OP_MERGE: u32 = 0u;"));

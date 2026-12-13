@@ -6,7 +6,8 @@ description = "Ocean water surface: sea state, FFT swell, shore dynamics, and th
 license = "MIT OR Apache-2.0"
 
 [features]
-demo = [
+default = ["standalone"]
+standalone = [
     "dep:bevy_brp_extras",
     "bevy/bevy_camera_controller",
     "bevy/bevy_window",
@@ -18,9 +19,9 @@ demo = [
 ]
 
 [[bin]]
-name = "water_demo"
-path = "src/bin/water_demo.rs"
-required-features = ["demo"]
+name = "world_water"
+path = "src/main.rs"
+required-features = ["standalone"]
 
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = [

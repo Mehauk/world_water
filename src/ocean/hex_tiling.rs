@@ -103,7 +103,10 @@ impl HexTiler {
                 ((hash >> 14) % 1024) as f32 / 1024.0,
             ) * self.params.exemplar_size;
             let local = p - hex_center(cell.corners[k], self.params.radius) + offset;
-            let wrapped = vec2(local.x.rem_euclid(self.params.exemplar_size), local.y.rem_euclid(self.params.exemplar_size));
+            let wrapped = vec2(
+                local.x.rem_euclid(self.params.exemplar_size),
+                local.y.rem_euclid(self.params.exemplar_size),
+            );
             sum += cell.weights[k] * exemplar(tile, wrapped);
         }
         sum
@@ -138,7 +141,11 @@ mod tests {
         let center = hex_center(IVec2::new(3, -2), 100.0);
         let at = hex_lattice(center, 100.0);
         assert!(at.corners.contains(&IVec2::new(3, -2)));
-        let on_corner = at.weights[at.corners.iter().position(|c| *c == IVec2::new(3, -2)).unwrap()];
+        let on_corner = at.weights[at
+            .corners
+            .iter()
+            .position(|c| *c == IVec2::new(3, -2))
+            .unwrap()];
         assert!((on_corner - 1.0).abs() < 1.0e-4);
     }
 
@@ -169,16 +176,9 @@ mod tests {
     fn hex_tiling_suppresses_the_exemplar_periodicity() {
         let size = 128;
         let period = 16;
-        let naive = |p: Vec2| {
-            pattern(
-                0,
-                p.x.floor() as i32 % period,
-                p.y.floor() as i32 % period,
-            )
-        };
-        let exemplar = |tile: u32, local: Vec2| {
-            pattern(tile, local.x.floor() as i32, local.y.floor() as i32)
-        };
+        let naive = |p: Vec2| pattern(0, p.x.floor() as i32 % period, p.y.floor() as i32 % period);
+        let exemplar =
+            |tile: u32, local: Vec2| pattern(tile, local.x.floor() as i32, local.y.floor() as i32);
         let tiler = HexTiler {
             params: HexTilingParams {
                 radius: 6.0,
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn the_shader_mirrors_the_hex_algebra() {
-        let shader = include_str!("shaders/water/hex_tiling.wesl");
+        let shader = include_str!("../shaders/water/hex_tiling.wesl");
         assert!(shader.contains("b * b * (3.0 - 2.0 * b)"));
         assert!(shader.contains("if (fx + fy <= 1.0)"));
         assert!(shader.contains("max(sqrt(s0 * s0 + s1 * s1 + s2 * s2), 1.0e-6)"));
@@ -221,8 +221,14 @@ mod tests {
 
     #[test]
     fn the_tile_hash_is_stable_and_scattered() {
-        assert_eq!(hex_tile_id(IVec2::new(4, 9), 1), hex_tile_id(IVec2::new(4, 9), 1));
-        assert_ne!(hex_tile_id(IVec2::new(4, 9), 1), hex_tile_id(IVec2::new(5, 9), 1));
+        assert_eq!(
+            hex_tile_id(IVec2::new(4, 9), 1),
+            hex_tile_id(IVec2::new(4, 9), 1)
+        );
+        assert_ne!(
+            hex_tile_id(IVec2::new(4, 9), 1),
+            hex_tile_id(IVec2::new(5, 9), 1)
+        );
         let mut buckets = [0u32; 4];
         for i in 0..256 {
             buckets[(hex_tile_id(IVec2::new(i, 0), 3) % 4) as usize] += 1;

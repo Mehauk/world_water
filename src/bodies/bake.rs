@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use bevy_splines::{SampledSpline, SplineChannel, SplineSpatialIndex, SplineSpec};
 
-use crate::bodies::WaterBodyId;
+use crate::bodies::{WaterBodyId, point_in_polygon};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaterBakeSpec {
@@ -20,11 +20,11 @@ impl WaterBakeSpec {
     }
 
     pub fn texel(&self) -> Vec2 {
-        (self.bounds_max - self.bounds_min) / (self.resolution - 1) as f32
+        (self.bounds_max - self.bounds_min) / self.resolution as f32
     }
 
     pub fn cell_center(&self, x: u32, y: u32) -> Vec2 {
-        self.bounds_min + self.texel() * vec2(x as f32, y as f32)
+        self.bounds_min + (vec2(x as f32, y as f32) + Vec2::splat(0.5)) * self.texel()
     }
 }
 
@@ -189,26 +189,6 @@ pub fn bake_water_field(
         distance,
         material_id,
     }
-}
-
-fn point_in_polygon(point: Vec2, polygon: &[Vec2]) -> bool {
-    if polygon.len() < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = polygon.len() - 1;
-    for i in 0..polygon.len() {
-        let a = polygon[i];
-        let b = polygon[j];
-        if (a.y > point.y) != (b.y > point.y) {
-            let t = (point.y - a.y) / (b.y - a.y);
-            if point.x < a.x + t * (b.x - a.x) {
-                inside = !inside;
-            }
-        }
-        j = i;
-    }
-    inside
 }
 
 fn signed_distance(wet: &[bool], resolution: u32, texel: f32) -> Vec<f32> {

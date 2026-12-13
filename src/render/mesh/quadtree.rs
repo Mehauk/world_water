@@ -132,7 +132,7 @@ pub fn quadtree_traverse(config: &QuadtreeConfig, camera: Vec2) -> QuadtreeOutpu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::water_mesh::cdlod::CDLOD_GRID_SIZE;
+    use crate::render::mesh::cdlod::CDLOD_GRID_SIZE;
 
     fn config() -> QuadtreeConfig {
         QuadtreeConfig {
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn the_uniform_matches_the_shader_struct() {
         assert_eq!(QuadtreeUniform::min_size().get(), 40);
-        let source = include_str!("../shaders/water/cdlod_quadtree.wesl");
+        let source = include_str!("../../shaders/water/cdlod_quadtree.wesl");
         for field in [
             "world_size",
             "root_size",
@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn the_swe_domain_uniform_matches_the_shader_struct() {
         assert_eq!(SweDomainUniform::min_size().get(), 32);
-        let source = include_str!("../shaders/water/cdlod_quadtree.wesl");
+        let source = include_str!("../../shaders/water/cdlod_quadtree.wesl");
         for field in ["origin", "texel_size", "size", "node_size", "nodes_per_axis"] {
             assert!(source.contains(&format!("{field}:")));
         }
@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn the_shader_limits_match_the_cpu_config() {
-        let source = include_str!("../shaders/water/cdlod_quadtree.wesl");
+        let source = include_str!("../../shaders/water/cdlod_quadtree.wesl");
         let limit = QuadtreeConfig::default().node_limit_per_level;
         assert!(source.contains(&format!("const QT_MAX_NODES: u32 = {limit}u;")));
         let sides = CDLOD_GRID_SIZE - 1;

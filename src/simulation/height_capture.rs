@@ -111,8 +111,7 @@ impl HeightCapture {
                 let y0 = tile_y * CAPTURE_TILE;
                 let x1 = (x0 + CAPTURE_TILE).min(self.width);
                 let y1 = (y0 + CAPTURE_TILE).min(self.height);
-                let any = (y0..y1)
-                    .any(|y| (x0..x1).any(|x| self.valid[self.index(x, y)]));
+                let any = (y0..y1).any(|y| (x0..x1).any(|x| self.valid[self.index(x, y)]));
                 if any {
                     tiles.push((tile_x, tile_y));
                 }
@@ -196,8 +195,14 @@ mod tests {
         };
         capture.capture_movable(&source);
         let cell = capture.index(4, 4);
-        assert!(capture.valid[cell], "water under the deck is still captured");
-        assert_eq!(capture.ground[cell], 0.0, "the deck is clipped, the riverbed remains");
+        assert!(
+            capture.valid[cell],
+            "water under the deck is still captured"
+        );
+        assert_eq!(
+            capture.ground[cell], 0.0,
+            "the deck is clipped, the riverbed remains"
+        );
         assert_eq!(capture.water[cell], 1.0);
     }
 
@@ -228,8 +233,14 @@ mod tests {
             surfaces: vec![],
         });
         let cell = capture.index(2, 2);
-        assert_eq!(capture.water[cell], 1.0, "the second static capture was a no-op");
-        assert!(capture.valid[cell], "dry movable texels fall back to the static layer");
+        assert_eq!(
+            capture.water[cell], 1.0,
+            "the second static capture was a no-op"
+        );
+        assert!(
+            capture.valid[cell],
+            "dry movable texels fall back to the static layer"
+        );
         capture.invalidate_static();
         capture.capture_static(&PlaneSource {
             water: 5.0,
@@ -257,8 +268,16 @@ mod tests {
             slab_top: 0.5,
         };
         capture.capture_movable(&boat);
-        assert_eq!(capture.ground[capture.index(4, 4)], 0.5, "the hull under water is captured");
-        assert_eq!(capture.ground[capture.index(1, 1)], 0.0, "away from the boat the riverbed stands");
+        assert_eq!(
+            capture.ground[capture.index(4, 4)],
+            0.5,
+            "the hull under water is captured"
+        );
+        assert_eq!(
+            capture.ground[capture.index(1, 1)],
+            0.0,
+            "away from the boat the riverbed stands"
+        );
     }
 
     #[test]
@@ -287,6 +306,10 @@ mod tests {
         let mid = capture.water[capture.index(1, 8)];
         assert!(edge < 0.3, "the edge approaches the baked value: {edge}");
         assert!(mid > edge && mid < 1.0, "the band ramps: {mid}");
-        assert_eq!(capture.water[capture.index(8, 8)], 1.0, "the interior is untouched");
+        assert_eq!(
+            capture.water[capture.index(8, 8)],
+            1.0,
+            "the interior is untouched"
+        );
     }
 }

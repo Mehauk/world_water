@@ -4,6 +4,11 @@ use bevy::{
 };
 use crate::{WaterCaustics, WaterDye, WaterOptics};
 
+pub mod bake;
+pub mod flow_edit;
+pub mod lbm_bake;
+pub mod vt;
+
 pub const MAX_WATER_BODY_MATERIALS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -198,7 +203,7 @@ impl OceanExclusionZone {
     }
 }
 
-fn point_in_polygon(point: Vec2, points: &[Vec2]) -> bool {
+pub(crate) fn point_in_polygon(point: Vec2, points: &[Vec2]) -> bool {
     if points.len() < 3 {
         return false;
     }

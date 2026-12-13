@@ -3,6 +3,11 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 use bevy_splines::{SampledSpline, SplineSpec};
 
+use crate::SeaState;
+use crate::buoyancy::{
+    BuoyancyProbe, BuoyancySystems, BuoyancyWaterSamples, Buoyant, HullRide,
+};
+
 pub const MODEL_SCALE: f32 = 0.35;
 pub const HULL_LENGTH: f32 = 14.0;
 pub const HULL_BEAM: f32 = 3.4;
@@ -10,6 +15,8 @@ pub const HULL_BEAM: f32 = 3.4;
 const CIRCUIT_HALF: f32 = 180.0;
 const CIRCUIT_BULGE: f32 = 0.4;
 const CIRCUIT_KNOTS: usize = 32;
+const HULL_DRAFT: f32 = 0.6;
+const HULL_WEIGHTS: [f32; 5] = [0.4, 0.15, 0.15, 0.15, 0.15];
 
 pub struct BoatPlugin;
 
@@ -23,7 +30,16 @@ impl Plugin for BoatPlugin {
         app.init_resource::<BoatFleet>()
             .insert_resource(PatrolRoute::circuit())
             .add_systems(Startup, spawn_fleet)
-            .add_systems(Update, sail_fleet.in_set(BoatSystems::Sail));
+            .add_observer(float_hull)
+            .add_systems(
+                FixedUpdate,
+                (
+                    sail_fleet
+                        .in_set(BoatSystems::Sail)
+                        .before(BuoyancySystems::Sample),
+                    moor_the_fleet.before(BuoyancySystems::Sample),
+                ),
+            );
     }
 }
 
@@ -84,6 +100,33 @@ pub fn hull_probes() -> [Vec3; 5] {
     ]
 }
 
+pub fn float_hull(trigger: On<Add<Boat>>, mut commands: Commands) {
+    let mut buoyant = Buoyant::with_probes(
+        hull_probes()
+            .into_iter()
+            .zip(HULL_WEIGHTS)
+            .map(|(offset, weight)| BuoyancyProbe::new(offset, HULL_DRAFT, weight))
+            .collect(),
+    );
+    buoyant.lift_enabled = false;
+    commands.entity(trigger.entity).insert((
+        buoyant,
+        BuoyancyWaterSamples::default(),
+        HullRide::default(),
+    ));
+}
+
+pub fn moor_the_fleet(
+    fleet: Res<BoatFleet>,
+    sea: Res<SeaState>,
+    mut hulls: Query<(&mut Buoyant, &mut HullRide), With<Boat>>,
+) {
+    for (mut buoyant, mut ride) in &mut hulls {
+        buoyant.enabled = fleet.enabled;
+        ride.dry_level = sea.sea_level;
+    }
+}
+
 fn spawn_fleet(mut commands: Commands, asset_server: Res<AssetServer>, route: Res<PatrolRoute>) {
     let scene = asset_server.load(
         GltfAssetLabel::Scene(0).from_asset("models/ship_pinnace/ship_pinnace_1k.gltf"),
@@ -125,7 +168,10 @@ fn sail_fleet(
         boat.position = sample.position.xz();
         transform.translation.x = boat.position.x;
         transform.translation.z = boat.position.y;
-        transform.rotation = Quat::from_rotation_y(boat.heading);
+        let (_, pitch, roll) = transform.rotation.to_euler(EulerRot::YXZ);
+        transform.rotation = Quat::from_rotation_y(boat.heading)
+            * Quat::from_rotation_x(pitch)
+            * Quat::from_rotation_z(roll);
     }
 }
 
@@ -222,5 +268,181 @@ mod tests {
         let athwart = rotation * starboard;
         assert!(forward.x.abs() > HULL_LENGTH * 0.49 && forward.z.abs() < 1e-3);
         assert!(athwart.x.abs() < 1e-3 && athwart.z < 0.0, "a quarter turn puts starboard aft");
+    }
+
+    use bevy::time::TimeUpdateStrategy;
+
+    use crate::buoyancy::{WaterPointSample, settle_hulls};
+
+    const TICK: std::time::Duration = std::time::Duration::from_millis(20);
+    const TIDE: f32 = -0.1;
+
+    fn hull_afloat() -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(TICK))
+            .insert_resource(SeaState {
+                sea_level: TIDE,
+                ..default()
+            })
+            .init_resource::<BoatFleet>()
+            .add_observer(float_hull)
+            .add_systems(FixedUpdate, (moor_the_fleet, settle_hulls).chain());
+        let hull = app
+            .world_mut()
+            .spawn((Boat::default(), Transform::default()))
+            .id();
+        for _ in 0..2 {
+            app.update();
+        }
+        (app, hull)
+    }
+
+    fn hand_the_hull(app: &mut App, hull: Entity, surfaces: [f32; 5]) {
+        let mut samples = app
+            .world_mut()
+            .get_mut::<BuoyancyWaterSamples>(hull)
+            .unwrap();
+        samples.fit(hull_probes().len());
+        for (sample, surface) in samples.samples.iter_mut().zip(surfaces) {
+            *sample = WaterPointSample {
+                surface_height: Some(surface),
+                flow: Vec3::ZERO,
+            };
+        }
+    }
+
+    #[test]
+    fn the_hull_carries_the_same_water_samples_as_a_swimmer() {
+        let (app, hull) = hull_afloat();
+        let buoyant = app.world().get::<Buoyant>(hull).unwrap();
+        assert_eq!(buoyant.probes.len(), 5, "one reading per hull extreme");
+        assert!(buoyant.enabled, "the ship is always in the water");
+        assert!(
+            !buoyant.lift_enabled,
+            "the helm steers the ship, so the solver hands it no lift"
+        );
+    }
+
+    #[test]
+    fn a_moored_fleet_stops_reading_the_sea() {
+        let (mut app, hull) = hull_afloat();
+        app.world_mut().resource_mut::<BoatFleet>().enabled = false;
+        for _ in 0..4 {
+            app.update();
+        }
+
+        assert!(
+            !app.world().get::<Buoyant>(hull).unwrap().enabled,
+            "a moored hull stops sampling the water it is not riding"
+        );
+    }
+
+    #[test]
+    fn a_hull_the_flood_never_reads_keeps_the_sea_level() {
+        let (app, hull) = hull_afloat();
+        let transform = app.world().get::<Transform>(hull).unwrap();
+        assert!(
+            transform.is_finite(),
+            "the hull is never thrown out of the world"
+        );
+        assert!(
+            (transform.translation.y - TIDE).abs() < 1e-6,
+            "dry ground still gives the ship a level to keep, got {}",
+            transform.translation.y
+        );
+        assert!(
+            !app.world()
+                .get::<BuoyancyWaterSamples>(hull)
+                .unwrap()
+                .samples
+                .iter()
+                .any(|sample| sample.surface_height.is_some()),
+            "spawning alone never samples the sea"
+        );
+    }
+
+    #[test]
+    fn a_hull_settles_on_the_surface_it_is_handed() {
+        let (mut app, hull) = hull_afloat();
+        hand_the_hull(&mut app, hull, [0.5; 5]);
+        for _ in 0..600 {
+            app.update();
+        }
+
+        let height = app.world().get::<Transform>(hull).unwrap().translation.y;
+        assert!(
+            (height - 0.5).abs() < 1e-2,
+            "the hull settles on the water it was handed, got {height}"
+        );
+    }
+
+    #[test]
+    fn a_rising_sea_lifts_the_hull_without_jerking_it() {
+        let (mut app, hull) = hull_afloat();
+        hand_the_hull(&mut app, hull, [0.0; 5]);
+        app.update();
+
+        hand_the_hull(&mut app, hull, [1.0; 5]);
+        app.update();
+        let first = app.world().get::<Transform>(hull).unwrap().translation.y;
+        assert!(
+            first < 1.0,
+            "the hull climbs toward the new sea level, not onto it, got {first}"
+        );
+
+        for _ in 0..600 {
+            app.update();
+        }
+        let settled = app.world().get::<Transform>(hull).unwrap().translation.y;
+        assert!(
+            (settled - 1.0).abs() < 1e-2,
+            "and settles on it, got {settled}"
+        );
+    }
+
+    #[test]
+    fn the_helm_turns_the_hull_without_flattening_its_lean() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(TICK))
+            .insert_resource(SeaState {
+                sea_level: TIDE,
+                ..default()
+            })
+            .init_resource::<BoatFleet>()
+            .insert_resource(PatrolRoute::circuit())
+            .add_observer(float_hull)
+            .add_systems(FixedUpdate, (moor_the_fleet, settle_hulls, sail_fleet).chain());
+        let hull = app
+            .world_mut()
+            .spawn((
+                Boat::default(),
+                Visibility::default(),
+                Transform::default(),
+            ))
+            .id();
+        hand_the_hull(&mut app, hull, [0.0, 0.5, -0.5, 0.4, -0.4]);
+        for _ in 0..600 {
+            app.update();
+        }
+
+        let ride = app.world().get::<HullRide>(hull).unwrap();
+        assert!(
+            ride.pitch.abs() > 0.01 && ride.roll.abs() > 0.01,
+            "the tilted sea leans the hull: {:?}",
+            (ride.pitch, ride.roll)
+        );
+        let transform = app.world().get::<Transform>(hull).unwrap();
+        let (yaw, pitch, roll) = transform.rotation.to_euler(EulerRot::YXZ);
+        assert!(
+            (pitch - ride.pitch).abs() < 1e-3 && (roll - ride.roll).abs() < 1e-3,
+            "the helm keeps the lean the water gave the hull"
+        );
+        let heading = app.world().get::<Boat>(hull).unwrap().heading;
+        assert!(
+            (yaw - heading).abs() < 1e-3,
+            "and still points where the helm steers"
+        );
     }
 }

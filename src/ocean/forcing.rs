@@ -1,5 +1,5 @@
+use crate::render::SwellWave;
 use bevy::prelude::*;
-use crate::SwellWave;
 
 pub const GRAVITY: f32 = 9.81;
 pub const AIR_WATER_DENSITY_RATIO: f32 = 0.0012;
@@ -13,7 +13,7 @@ const BEAUFORT_LOWER: [f32; 13] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WeatherState {
+pub struct SurfaceForcing {
     pub wind_speed: f32,
     pub wind_direction: Vec2,
     pub temperature: f32,
@@ -21,7 +21,7 @@ pub struct WeatherState {
     pub fetch: f32,
 }
 
-impl Default for WeatherState {
+impl Default for SurfaceForcing {
     fn default() -> Self {
         Self {
             wind_speed: 4.0,
@@ -33,7 +33,7 @@ impl Default for WeatherState {
     }
 }
 
-impl WeatherState {
+impl SurfaceForcing {
     pub fn beaufort(&self) -> u32 {
         let mut force = 0;
         for threshold in BEAUFORT_LOWER {
@@ -50,8 +50,7 @@ impl WeatherState {
     }
 
     pub fn median_swell_length(&self) -> f32 {
-        let wind_length = 2.0 * std::f32::consts::PI * self.wind_speed.powi(2)
-            / (0.5476 * GRAVITY);
+        let wind_length = 2.0 * std::f32::consts::PI * self.wind_speed.powi(2) / (0.5476 * GRAVITY);
         wind_length.min(1.5 * self.fetch)
     }
 
@@ -76,16 +75,16 @@ pub fn next_unit(state: &mut u32) -> f32 {
     *state as f32 / u32::MAX as f32
 }
 
-pub fn gerstner_wave(weather: &WeatherState, rng: &mut u32, num_waves: u32) -> SwellWave {
-    let median = weather.median_swell_length();
+pub fn gerstner_wave(forcing: &SurfaceForcing, rng: &mut u32, num_waves: u32) -> SwellWave {
+    let median = forcing.median_swell_length();
     let wavelength = median * (0.5 + 1.5 * next_unit(rng));
     let amplitude = wavelength * AMPLITUDE_RATIO;
     let omega = (GRAVITY * std::f32::consts::TAU / wavelength).sqrt();
     let angle = (next_unit(rng) - 0.5) * DIRECTION_SPREAD;
     let (s, c) = angle.sin_cos();
     let direction = vec2(
-        weather.wind_direction.x * c - weather.wind_direction.y * s,
-        weather.wind_direction.x * s + weather.wind_direction.y * c,
+        forcing.wind_direction.x * c - forcing.wind_direction.y * s,
+        forcing.wind_direction.x * s + forcing.wind_direction.y * c,
     )
     .normalize();
     SwellWave {
@@ -109,14 +108,14 @@ pub fn gerstner_steepness_sum(waves: &[SwellWave]) -> f32 {
         .sum()
 }
 
-impl WeatherState {
+impl SurfaceForcing {
     pub fn fft_spectrum(
         &self,
         resolution: usize,
         tile_size: f32,
         loop_period: f32,
-    ) -> crate::gpu_fft::WindSpectrum {
-        crate::gpu_fft::WindSpectrum {
+    ) -> crate::ocean::gpu_fft::WindSpectrum {
+        crate::ocean::gpu_fft::WindSpectrum {
             resolution,
             tile_size,
             wind_speed: self.wind_speed,
@@ -133,13 +132,19 @@ mod tests {
 
     #[test]
     fn the_weather_drives_the_whole_surface_pipeline() {
-        use crate::gpu_fft::{spectrum_variance, synthesize};
-        use crate::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
         use crate::bodies::WaterBodyId;
-        use crate::physics::{FloatingHull, WaterQuery, WaterSample, step_hull};
+        use crate::ocean::gpu_fft::{spectrum_variance, synthesize};
+        use crate::query::{FloatingHull, WaterQuery, WaterSample, step_hull};
+        use crate::simulation::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
 
-        let calm = WeatherState { wind_speed: 4.0, ..Default::default() };
-        let storm = WeatherState { wind_speed: 16.0, ..Default::default() };
+        let calm = SurfaceForcing {
+            wind_speed: 4.0,
+            ..Default::default()
+        };
+        let storm = SurfaceForcing {
+            wind_speed: 16.0,
+            ..Default::default()
+        };
         let calm_spec = calm.fft_spectrum(64, 64.0, 240.0);
         let storm_spec = storm.fft_spectrum(64, 64.0, 240.0);
         assert!(
@@ -162,7 +167,7 @@ mod tests {
             let y = (p.y as usize) % n;
             Some(WaterSample {
                 surface: swell_grid[y * n + x],
-                normal: Vec3::Z,
+                normal: Vec3::Y,
                 velocity: Vec3::ZERO,
                 depth: 5.0,
                 body: WaterBodyId::OCEAN,
@@ -171,27 +176,33 @@ mod tests {
 
         let swell = heights.iter().fold(0.0f32, |acc, h| acc.max(h.abs()));
         assert!(swell > 0.01, "the storm synthesizes visible swell: {swell}");
-        let (peak, peak_h) = heights
+        let (peak, _) = heights
             .iter()
             .enumerate()
-            .fold((0usize, f32::MIN), |acc, (i, h)| if *h > acc.1 { (i, *h) } else { acc });
+            .fold(
+                (0usize, f32::MIN),
+                |acc, (i, h)| if *h > acc.1 { (i, *h) } else { acc },
+            );
         let crest = vec2((peak % n) as f32 + 0.5, (peak / n) as f32 + 0.5);
         let mut hull = FloatingHull::new(500.0, 1.0);
         hull.drag_coefficient = 200.0;
-        hull.position = vec3(crest.x, crest.y, 0.0);
+        hull.position = vec3(crest.x, 0.0, crest.y);
         for _ in 0..1800 {
             step_hull(&mut hull, &query, Some(crest), 1.0 / 60.0);
         }
         assert!(
-            (hull.position.z - at(crest)).abs() < 0.05,
-            "the hull settles on the synthesized swell crest: z {} vs surface {}",
-            hull.position.z,
+            (hull.position.y - at(crest)).abs() < 0.05,
+            "the hull settles on the synthesized swell crest: y {} vs surface {}",
+            hull.position.y,
             at(crest)
         );
 
-        hull.velocity.z = -2.0;
+        hull.velocity.y = -2.0;
         let emission = step_hull(&mut hull, &query, Some(crest), 1.0 / 60.0);
-        let strength = emission.stamp.expect("a descending hull near the player stamps").1;
+        let strength = emission
+            .stamp
+            .expect("a descending hull near the player stamps")
+            .1;
         let mut waves = SurfaceWaveField::new(32, SurfaceWaveParams::default());
         waves.stamp(4, 4, strength);
         let mut ripple = 0.0f32;
@@ -199,18 +210,33 @@ mod tests {
             waves.step();
             ripple = ripple.max(waves.sample(IVec2::new(10, 4)).abs());
         }
-        assert!(ripple > 1.0e-4, "the hull's stamp radiates through the surface wave field: {ripple}");
+        assert!(
+            ripple > 1.0e-4,
+            "the hull's stamp radiates through the surface wave field: {ripple}"
+        );
     }
 
     #[test]
     fn the_beaufort_scale_tracks_wind_speed() {
-        let calm = WeatherState { wind_speed: 0.2, ..Default::default() };
+        let calm = SurfaceForcing {
+            wind_speed: 0.2,
+            ..Default::default()
+        };
         assert_eq!(calm.beaufort(), 0);
-        let breeze = WeatherState { wind_speed: 5.0, ..Default::default() };
+        let breeze = SurfaceForcing {
+            wind_speed: 5.0,
+            ..Default::default()
+        };
         assert_eq!(breeze.beaufort(), 3);
-        let gale = WeatherState { wind_speed: 20.0, ..Default::default() };
+        let gale = SurfaceForcing {
+            wind_speed: 20.0,
+            ..Default::default()
+        };
         assert_eq!(gale.beaufort(), 8);
-        let storm = WeatherState { wind_speed: 35.0, ..Default::default() };
+        let storm = SurfaceForcing {
+            wind_speed: 35.0,
+            ..Default::default()
+        };
         assert_eq!(storm.beaufort(), 12);
     }
 
@@ -218,7 +244,7 @@ mod tests {
     fn the_gerstner_sweep_never_loops() {
         for force in 1..=12 {
             let lower = BEAUFORT_LOWER[force as usize];
-            let weather = WeatherState {
+            let weather = SurfaceForcing {
                 wind_speed: lower + 0.5,
                 ..Default::default()
             };
@@ -243,30 +269,52 @@ mod tests {
 
     #[test]
     fn evaporation_grows_with_wind_and_heat() {
-        let base = WeatherState::default();
-        let windy = WeatherState { wind_speed: 20.0, ..Default::default() };
-        let hot = WeatherState { temperature: 35.0, ..Default::default() };
+        let base = SurfaceForcing::default();
+        let windy = SurfaceForcing {
+            wind_speed: 20.0,
+            ..Default::default()
+        };
+        let hot = SurfaceForcing {
+            temperature: 35.0,
+            ..Default::default()
+        };
         assert!(windy.evaporation_per_hour() > base.evaporation_per_hour());
         assert!(hot.evaporation_per_hour() > base.evaporation_per_hour());
     }
 
     #[test]
     fn whitecaps_need_a_fresh_breeze() {
-        let light = WeatherState { wind_speed: 5.0, ..Default::default() };
+        let light = SurfaceForcing {
+            wind_speed: 5.0,
+            ..Default::default()
+        };
         assert_eq!(light.whitecap_fraction(), 0.0);
-        let fresh = WeatherState { wind_speed: 12.0, ..Default::default() };
-        let storm = WeatherState { wind_speed: 28.0, ..Default::default() };
+        let fresh = SurfaceForcing {
+            wind_speed: 12.0,
+            ..Default::default()
+        };
+        let storm = SurfaceForcing {
+            wind_speed: 28.0,
+            ..Default::default()
+        };
         assert!(storm.whitecap_fraction() > fresh.whitecap_fraction());
     }
 
     #[test]
     fn rain_rate_drives_drops_and_fill() {
-        let dry = WeatherState::default();
-        let wet = WeatherState { rain_rate: 0.01, ..Default::default() };
+        let dry = SurfaceForcing::default();
+        let wet = SurfaceForcing {
+            rain_rate: 0.01,
+            ..Default::default()
+        };
         assert_eq!(dry.raindrop_rate(), 0.0);
         assert!(wet.raindrop_rate() > 0.0);
         assert!(
-            WeatherState { rain_rate: 0.05, ..Default::default() }.raindrop_rate()
+            SurfaceForcing {
+                rain_rate: 0.05,
+                ..Default::default()
+            }
+            .raindrop_rate()
                 > wet.raindrop_rate()
         );
     }

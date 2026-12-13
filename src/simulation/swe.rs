@@ -92,25 +92,29 @@ pub fn swe_integrate_height(grid: &mut SWEGrid, rain: &[f32]) {
             let cell = grid.index(x, y);
             let east = if x + 1 < grid.width && !grid.wall_x[grid.index(x + 1, y)] {
                 let face = grid.index(x + 1, y);
-                grid.velocity[face].x * upwind(grid.velocity[face].x, grid.depth[face], grid.depth[cell])
+                grid.velocity[face].x
+                    * upwind(grid.velocity[face].x, grid.depth[face], grid.depth[cell])
             } else {
                 0.0
             };
             let west = if x > 0 && !grid.wall_x[cell] {
                 let face = grid.index(x - 1, y);
-                grid.velocity[cell].x * upwind(grid.velocity[cell].x, grid.depth[cell], grid.depth[face])
+                grid.velocity[cell].x
+                    * upwind(grid.velocity[cell].x, grid.depth[cell], grid.depth[face])
             } else {
                 0.0
             };
             let north = if y + 1 < grid.height && !grid.wall_y[grid.index(x, y + 1)] {
                 let face = grid.index(x, y + 1);
-                grid.velocity[face].y * upwind(grid.velocity[face].y, grid.depth[face], grid.depth[cell])
+                grid.velocity[face].y
+                    * upwind(grid.velocity[face].y, grid.depth[face], grid.depth[cell])
             } else {
                 0.0
             };
             let south = if y > 0 && !grid.wall_y[cell] {
                 let face = grid.index(x, y - 1);
-                grid.velocity[cell].y * upwind(grid.velocity[cell].y, grid.depth[cell], grid.depth[face])
+                grid.velocity[cell].y
+                    * upwind(grid.velocity[cell].y, grid.depth[cell], grid.depth[face])
             } else {
                 0.0
             };
@@ -130,7 +134,8 @@ pub fn swe_apply_pressure(grid: &mut SWEGrid) {
                 continue;
             }
             let west = grid.index(x - 1, y);
-            let gradient = grid.depth[face] + grid.terrain[face] - grid.depth[west] - grid.terrain[west];
+            let gradient =
+                grid.depth[face] + grid.terrain[face] - grid.depth[west] - grid.terrain[west];
             grid.velocity[face].x -= scale * gradient;
         }
     }
@@ -141,7 +146,8 @@ pub fn swe_apply_pressure(grid: &mut SWEGrid) {
                 continue;
             }
             let below = grid.index(x, y - 1);
-            let gradient = grid.depth[face] + grid.terrain[face] - grid.depth[below] - grid.terrain[below];
+            let gradient =
+                grid.depth[face] + grid.terrain[face] - grid.depth[below] - grid.terrain[below];
             grid.velocity[face].y -= scale * gradient;
         }
     }
@@ -229,7 +235,11 @@ impl SWEParticles {
     }
 
     pub fn total_volume(&self) -> f32 {
-        let debt: f32 = self.spawn_debt_x.iter().chain(self.spawn_debt_y.iter()).sum();
+        let debt: f32 = self
+            .spawn_debt_x
+            .iter()
+            .chain(self.spawn_debt_y.iter())
+            .sum();
         self.alive as f32 * self.params.volume + debt
     }
 }
@@ -502,7 +512,9 @@ pub fn foam_generate(grid: &SWEGrid, foam: &[f32], params: &FoamParams) -> Vec<f
                 + (grid.velocity[clamped(grid, x as i32 + 1, y as i32)].y - flow.y);
             let trap = foam_clamping_func(shear.abs(), params.trap_min, params.trap_max)
                 * params.trap_scale;
-            let eta = |x: i32, y: i32| grid.depth[clamped(grid, x, y)] + grid.terrain[clamped(grid, x, y)];
+            let eta = |x: i32, y: i32| {
+                grid.depth[clamped(grid, x, y)] + grid.terrain[clamped(grid, x, y)]
+            };
             let eta11 = eta(x as i32, y as i32);
             let eta01 = eta(x as i32 - 1, y as i32);
             let eta10 = eta(x as i32, y as i32 - 1);
@@ -609,13 +621,19 @@ mod tests {
         grid.depth[step] = 0.0;
         grid.terrain[step] = 1.0;
         swe_compute_walls(&mut grid);
-        assert!(grid.wall_x[grid.index(2, 0)], "a dry high cell blocks its face");
+        assert!(
+            grid.wall_x[grid.index(2, 0)],
+            "a dry high cell blocks its face"
+        );
 
         let mut wet = SWEGrid::new(4, 4, SWEParams::default());
         wet.depth = vec![0.5; 16];
         wet.terrain[grid.index(2, 0)] = 0.4;
         swe_compute_walls(&mut wet);
-        assert!(!wet.wall_x[grid.index(2, 0)], "a step under water is not a wall");
+        assert!(
+            !wet.wall_x[grid.index(2, 0)],
+            "a step under water is not a wall"
+        );
     }
 
     #[test]
@@ -653,23 +671,27 @@ mod tests {
 
     #[test]
     fn the_shaders_mirror_the_grid_algebra() {
-        let walls = include_str!("shaders/water/swe_boundaries.wesl");
+        let walls = include_str!("../shaders/water/swe_boundaries.wesl");
         assert!(walls.contains("terrain_left > terrain_right + depth_right"));
-        let height = include_str!("shaders/water/swe_height.wesl");
+        let height = include_str!("../shaders/water/swe_height.wesl");
         assert!(height.contains("if (velocity <= 0.0)"));
         assert!(height.contains("east - west + north - south"));
-        let velocity = include_str!("shaders/water/swe_velocity.wesl");
+        let velocity = include_str!("../shaders/water/swe_velocity.wesl");
         assert!(velocity.contains("swe.gravity * swe.time_step / swe.texel"));
         assert!(velocity.contains("swe.time_step / max(depth, 0.01)"));
         assert!(height.contains("swe_wf_x[cell + 1u] == 0u"));
         assert!(height.contains("swe_wf_y[cell] == 0u"));
-        let particles = include_str!("shaders/water/swe_particles.wesl");
+        let particles = include_str!("../shaders/water/swe_particles.wesl");
         assert!(particles.contains("min(flux, up_depth * sim.texel * sim.texel)"));
         assert!(particles.contains("swe_debt[face] + flux - f32(count) * sim.particle_volume"));
         assert!(particles.contains("sim.particle_volume * SWE_FIXED_SCALE"));
         assert!(particles.contains("depth * area + pool_h"));
-        let foam = include_str!("shaders/water/foam_sim.wesl");
-        assert!(foam.contains("(min(maximum, intensity) - min(minimum, intensity)) / (maximum - minimum)"));
+        let foam = include_str!("../shaders/water/foam_sim.wesl");
+        assert!(
+            foam.contains(
+                "(min(maximum, intensity) - min(minimum, intensity)) / (maximum - minimum)"
+            )
+        );
         assert!(foam.contains("abs(eta21 - eta11) > abs(eta11 - eta01)"));
         assert!(foam.contains("west + east + south + north - 4.0 * value"));
     }
@@ -686,8 +708,14 @@ mod tests {
         }
         let foam = vec![0.0; 256];
         let generated = foam_generate(&grid, &foam, &FoamParams::default());
-        assert!(generated[grid.index(15, 4)] > 0.0, "the west side of the front foams");
-        assert!(generated[grid.index(16, 4)] > 0.0, "the east side of the front foams");
+        assert!(
+            generated[grid.index(15, 4)] > 0.0,
+            "the west side of the front foams"
+        );
+        assert!(
+            generated[grid.index(16, 4)] > 0.0,
+            "the east side of the front foams"
+        );
         assert_eq!(generated[grid.index(5, 4)], 0.0, "flat water does not foam");
     }
 
@@ -700,7 +728,11 @@ mod tests {
         for _ in 0..60 {
             foam = foam_advect(&grid, &foam);
         }
-        assert!(foam[grid.index(11, 4)] > 0.3, "the blob rides the current: {}", foam[grid.index(11, 4)]);
+        assert!(
+            foam[grid.index(11, 4)] > 0.3,
+            "the blob rides the current: {}",
+            foam[grid.index(11, 4)]
+        );
         assert!(foam[grid.index(11, 4)] > foam[grid.index(9, 4)]);
     }
 
@@ -838,7 +870,10 @@ mod tests {
         let momentum = (17..24)
             .map(|x| grid.velocity[grid.index(x, 8)].x)
             .fold(0.0f32, f32::max);
-        assert!(momentum > 0.1, "the deposits must carry momentum: {momentum}");
+        assert!(
+            momentum > 0.1,
+            "the deposits must carry momentum: {momentum}"
+        );
     }
 
     #[test]
@@ -892,6 +927,9 @@ mod tests {
             .depth
             .iter()
             .fold((f32::MAX, 0.0f32), |acc, h| (acc.0.min(*h), acc.1.max(*h)));
-        assert!(spread.1 - spread.0 < 0.05, "the surface must flatten: {spread:?}");
+        assert!(
+            spread.1 - spread.0 < 0.05,
+            "the surface must flatten: {spread:?}"
+        );
     }
 }

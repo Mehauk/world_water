@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::fft::quantized_omega;
+use crate::ocean::fft::quantized_omega;
 
 pub const GRAVITY: f32 = 9.81;
 pub const PHILLIPS_GAIN: f32 = 0.008;
@@ -53,7 +53,10 @@ pub fn fft1d(re: &mut [f32], im: &mut [f32], inverse: bool) {
             for k in 0..half {
                 let a = start + k;
                 let b = a + half;
-                let t = w.mul(C { re: re[b], im: im[b] });
+                let t = w.mul(C {
+                    re: re[b],
+                    im: im[b],
+                });
                 re[b] = re[a] - t.re;
                 im[b] = im[a] - t.im;
                 re[a] += t.re;
@@ -131,10 +134,8 @@ pub fn phillips_jonswap(k_vec: Vec2, wind_speed: f32, wind_dir: Vec2, gamma: f32
         return 0.0;
     }
     let length_scale = wind_speed * wind_speed / GRAVITY;
-    let phillips = PHILLIPS_GAIN
-        * (-(1.0 / (k * length_scale)).powi(2)).exp()
-        / (k2 * k2)
-        * align * align;
+    let phillips =
+        PHILLIPS_GAIN * (-(1.0 / (k * length_scale)).powi(2)).exp() / (k2 * k2) * align * align;
     let peak_omega = PM_PEAK_FACTOR * GRAVITY / wind_speed;
     let peak_k = peak_omega * peak_omega / GRAVITY;
     let shift = (k / peak_k).sqrt() - 1.0;
@@ -155,7 +156,10 @@ fn gaussian_pair(seed: u32) -> (f32, f32) {
     let u1 = hash_unit(seed).max(1.0e-6);
     let u2 = hash_unit(seed ^ 0x9E37_79B9);
     let radius = (-2.0 * u1.ln()).sqrt();
-    (radius * (std::f32::consts::TAU * u2).cos(), radius * (std::f32::consts::TAU * u2).sin())
+    (
+        radius * (std::f32::consts::TAU * u2).cos(),
+        radius * (std::f32::consts::TAU * u2).sin(),
+    )
 }
 
 pub struct SynthesizedField {
@@ -261,7 +265,12 @@ pub fn spectrum_variance(spec: &WindSpectrum) -> f32 {
 mod tests {
     use super::*;
 
-    fn naive_dft2(input_re: &[f32], input_im: &[f32], n: usize, inverse: bool) -> (Vec<f32>, Vec<f32>) {
+    fn naive_dft2(
+        input_re: &[f32],
+        input_im: &[f32],
+        n: usize,
+        inverse: bool,
+    ) -> (Vec<f32>, Vec<f32>) {
         let mut out_re = vec![0.0; n * n];
         let mut out_im = vec![0.0; n * n];
         let sign = if inverse { 1.0 } else { -1.0 };
@@ -271,7 +280,8 @@ mod tests {
                 let mut im = 0.0;
                 for iy in 0..n {
                     for ix in 0..n {
-                        let angle = sign * std::f32::consts::TAU * ((ox * ix + oy * iy) as f32) / (n as f32);
+                        let angle = sign * std::f32::consts::TAU * ((ox * ix + oy * iy) as f32)
+                            / (n as f32);
                         let (s, c) = angle.sin_cos();
                         let wr = c;
                         let wi = s;
@@ -354,7 +364,10 @@ mod tests {
         let storm = synthesize(&spectrum(15.0), 1.0, 3);
         let calm_energy: f32 = calm.height.iter().map(|h| h * h).sum();
         let storm_energy: f32 = storm.height.iter().map(|h| h * h).sum();
-        assert!(storm_energy > calm_energy, "{storm_energy} vs {calm_energy}");
+        assert!(
+            storm_energy > calm_energy,
+            "{storm_energy} vs {calm_energy}"
+        );
     }
 
     #[test]
@@ -375,7 +388,7 @@ mod tests {
 
     #[test]
     fn the_shader_mirrors_the_fft_synth_math() {
-        let source = include_str!("shaders/water/fft_synth.wesl");
+        let source = include_str!("../shaders/water/fft_synth.wesl");
         for needle in [
             "0.008",
             "0.74",

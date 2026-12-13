@@ -1,6 +1,6 @@
 use std::f32::consts::TAU;
-use std::sync::mpsc::Receiver;
 use std::sync::Mutex;
+use std::sync::mpsc::Receiver;
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -99,7 +99,8 @@ fn hash_u32(mut x: u32) -> u32 {
 }
 
 fn gaussian_pair(ix: u32, iz: u32, seed: u32) -> [f32; 2] {
-    let u1 = ((hash_u32(ix.wrapping_mul(0x9E37_79B9) ^ iz ^ seed) >> 8) as f32 + 1.0) / 16_777_217.0;
+    let u1 =
+        ((hash_u32(ix.wrapping_mul(0x9E37_79B9) ^ iz ^ seed) >> 8) as f32 + 1.0) / 16_777_217.0;
     let u2 = (hash_u32(iz.wrapping_mul(0x85EB_Ca6B) ^ ix ^ seed.rotate_left(15)) >> 8) as f32
         / 16_777_216.0;
     let radius = (-2.0 * u1.ln()).sqrt();
@@ -112,7 +113,8 @@ fn phillips_density(wavenumber: f32, direction: Vec2, config: &FftBandConfig) ->
         return 0.0;
     }
     let wind = config.wind_direction.normalize_or_zero();
-    let outer = (GRAVITY / (config.wind_speed * config.wind_speed).max(0.5)).max(TAU / config.fetch);
+    let outer =
+        (GRAVITY / (config.wind_speed * config.wind_speed).max(0.5)).max(TAU / config.fetch);
     let inner = TAU / (config.min_wavelength * 0.5);
     let inv_k2 = 1.0 / (wavenumber * wavenumber);
     let mut density = 0.008
@@ -210,10 +212,25 @@ fn fft1d(re: &mut [f32], im: &mut [f32], inverse: bool, tw_re: &[f32], tw_im: &[
     }
 }
 
-fn fft2(re: &mut [f32], im: &mut [f32], n: usize, inverse: bool, tw_re: &[f32], tw_im: &[f32], scratch_re: &mut [f32], scratch_im: &mut [f32]) {
+fn fft2(
+    re: &mut [f32],
+    im: &mut [f32],
+    n: usize,
+    inverse: bool,
+    tw_re: &[f32],
+    tw_im: &[f32],
+    scratch_re: &mut [f32],
+    scratch_im: &mut [f32],
+) {
     for row in 0..n {
         let start = row * n;
-        fft1d(&mut re[start..start + n], &mut im[start..start + n], inverse, tw_re, tw_im);
+        fft1d(
+            &mut re[start..start + n],
+            &mut im[start..start + n],
+            inverse,
+            tw_re,
+            tw_im,
+        );
     }
     for col in 0..n {
         for row in 0..n {
@@ -341,7 +358,7 @@ impl FftSwellField {
     }
 
     pub fn height_at(&self, x: f32, z: f32, time: f32) -> f32 {
-        crate::water::gerstner_height(|x, z| self.offset_at(x, z, time), x, z)
+        crate::render::gerstner_height(|x, z| self.offset_at(x, z, time), x, z)
     }
 }
 
@@ -441,11 +458,23 @@ pub fn bake_band(config: &FftBandConfig) -> FftBakedBand {
                     (
                         if kill_x { zero } else { scale_c(kx, ih) },
                         if kill_z { zero } else { scale_c(kz, ih) },
-                        if kill_x { zero } else { scale_c(-lambda * kx * inv_k, ih) },
-                        if kill_z { zero } else { scale_c(-lambda * kz * inv_k, ih) },
+                        if kill_x {
+                            zero
+                        } else {
+                            scale_c(-lambda * kx * inv_k, ih)
+                        },
+                        if kill_z {
+                            zero
+                        } else {
+                            scale_c(-lambda * kz * inv_k, ih)
+                        },
                         scale_c(lambda * kx * kx * inv_k, h),
                         scale_c(lambda * kz * kz * inv_k, h),
-                        if kill_x || kill_z { zero } else { scale_c(lambda * kx * kz * inv_k, h) },
+                        if kill_x || kill_z {
+                            zero
+                        } else {
+                            scale_c(lambda * kx * kz * inv_k, h)
+                        },
                     )
                 } else {
                     (zero, zero, zero, zero, zero, zero, zero)
@@ -488,10 +517,46 @@ pub fn bake_band(config: &FftBandConfig) -> FftBakedBand {
             g3_re[index] = g3.0;
             g3_im[index] = g3.1;
         }
-        fft2(&mut g0_re, &mut g0_im, n, true, &tw_re, &tw_im, &mut scratch_re, &mut scratch_im);
-        fft2(&mut g1_re, &mut g1_im, n, true, &tw_re, &tw_im, &mut scratch_re, &mut scratch_im);
-        fft2(&mut g2_re, &mut g2_im, n, true, &tw_re, &tw_im, &mut scratch_re, &mut scratch_im);
-        fft2(&mut g3_re, &mut g3_im, n, true, &tw_re, &tw_im, &mut scratch_re, &mut scratch_im);
+        fft2(
+            &mut g0_re,
+            &mut g0_im,
+            n,
+            true,
+            &tw_re,
+            &tw_im,
+            &mut scratch_re,
+            &mut scratch_im,
+        );
+        fft2(
+            &mut g1_re,
+            &mut g1_im,
+            n,
+            true,
+            &tw_re,
+            &tw_im,
+            &mut scratch_re,
+            &mut scratch_im,
+        );
+        fft2(
+            &mut g2_re,
+            &mut g2_im,
+            n,
+            true,
+            &tw_re,
+            &tw_im,
+            &mut scratch_re,
+            &mut scratch_im,
+        );
+        fft2(
+            &mut g3_re,
+            &mut g3_im,
+            n,
+            true,
+            &tw_re,
+            &tw_im,
+            &mut scratch_re,
+            &mut scratch_im,
+        );
 
         let mut deriv_layer = vec![0.0f32; cells * 4];
         for iz in 0..n {
@@ -675,7 +740,11 @@ mod tests {
         if exponent == 0 {
             sign * fraction * 2.0f32.powi(-24)
         } else if exponent == 0x1f {
-            if fraction == 0.0 { f32::INFINITY } else { f32::NAN }
+            if fraction == 0.0 {
+                f32::INFINITY
+            } else {
+                f32::NAN
+            }
         } else {
             sign * (1.0 + fraction / 1024.0) * 2.0f32.powi(exponent - 15)
         }
@@ -685,7 +754,10 @@ mod tests {
     fn f16_round_trips_typical_heights() {
         for value in [-3.0, -0.25, 0.0, 0.125, 0.75, 2.5] {
             let decoded = f16_value(f16_bits(value));
-            assert!((decoded - value).abs() <= value.abs() * 1.0e-3 + 1.0e-6, "{value} -> {decoded}");
+            assert!(
+                (decoded - value).abs() <= value.abs() * 1.0e-3 + 1.0e-6,
+                "{value} -> {decoded}"
+            );
         }
     }
 
@@ -713,7 +785,10 @@ mod tests {
             let omega = quantized_omega(k, 12.0);
             let delta = TAU / 12.0;
             let ratio = omega / delta;
-            assert!((ratio - ratio.round()).abs() < 1.0e-3, "omega {omega} is not a multiple of {delta}");
+            assert!(
+                (ratio - ratio.round()).abs() < 1.0e-3,
+                "omega {omega} is not a multiple of {delta}"
+            );
             assert!(ratio >= 1.0);
         }
     }
@@ -721,14 +796,21 @@ mod tests {
     #[test]
     fn baked_bands_stay_finite_and_real() {
         let band = bake_band(&tiny_config());
-        assert!(band.hermitian_residual < 1.0e-3, "hermitian symmetry leaked residual {}", band.hermitian_residual);
+        assert!(
+            band.hermitian_residual < 1.0e-3,
+            "hermitian symmetry leaked residual {}",
+            band.hermitian_residual
+        );
         let texels = band.displacement.chunks_exact(8);
         let mut saw_wave = false;
         for texel in texels {
             let dy = f16_value(u16::from_le_bytes([texel[2], texel[3]]));
             let jacobian = f16_value(u16::from_le_bytes([texel[6], texel[7]]));
             assert!(dy.is_finite());
-            assert!(jacobian > 0.0 && jacobian < 10.0, "jacobian {jacobian} left the sane range");
+            assert!(
+                jacobian > 0.0 && jacobian < 10.0,
+                "jacobian {jacobian} left the sane range"
+            );
             if dy.abs() > 1.0e-4 {
                 saw_wave = true;
             }
@@ -813,7 +895,10 @@ mod tests {
             min_j < 0.55,
             "chop never pinches below the whitecap threshold (min {min_j})"
         );
-        assert!(min_j > 0.0, "chop jacobian went negative ({min_j}): the surface tears");
+        assert!(
+            min_j > 0.0,
+            "chop jacobian went negative ({min_j}): the surface tears"
+        );
         assert!(max_j < 10.0, "chop jacobian exploded to {max_j}");
     }
 

@@ -609,7 +609,7 @@ mod tests {
     #[test]
     fn the_sim_uniform_matches_the_shader_struct() {
         assert_eq!(LbmSimUniform::min_size().get(), 48);
-        let source = include_str!("shaders/water/lbm_swe.wesl");
+        let source = include_str!("../shaders/water/lbm_swe.wesl");
         for field in [
             "tau",
             "gravity",
@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn the_shader_mirrors_the_lattice_tables() {
-        let source = include_str!("shaders/water/lbm_swe.wesl");
+        let source = include_str!("../shaders/water/lbm_swe.wesl");
         assert!(source.contains("0.0, 1.0, 0.25, 1.0, 0.25, 1.0, 0.25, 1.0, 0.25"));
         assert!(source.contains("0u, 5u, 6u, 7u, 8u, 1u, 2u, 3u, 4u"));
         assert!(source.contains("0u, 5u, 4u, 3u, 2u, 1u, 8u, 7u, 6u"));

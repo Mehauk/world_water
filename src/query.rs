@@ -1,8 +1,8 @@
 use bevy::prelude::*;
 use crate::WakeSurge;
-use crate::water_prepass::normal_from_gradient;
 
 use crate::bodies::WaterBodyId;
+use crate::buoyancy::{BuoyancyWaterSamples, Buoyant, WaterPointSample};
 
 pub const WATER_DENSITY: f32 = 1000.0;
 pub const GRAVITY: f32 = 9.81;
@@ -65,16 +65,36 @@ impl WaterQuery {
         let gx = (self.height(world + Vec2::X * NORMAL_EPS)
             - self.height(world - Vec2::X * NORMAL_EPS))
             / (2.0 * NORMAL_EPS);
-        let gy = (self.height(world + Vec2::Y * NORMAL_EPS)
+        let gz = (self.height(world + Vec2::Y * NORMAL_EPS)
             - self.height(world - Vec2::Y * NORMAL_EPS))
             / (2.0 * NORMAL_EPS);
         Some(WaterSample {
             surface,
-            normal: normal_from_gradient(vec2(gx, gy)),
+            normal: vec3(-gx, 2.0, -gz).normalize(),
             velocity,
             depth,
             body,
         })
+    }
+
+    pub fn sample_probes(
+        &self,
+        buoyant: &Buoyant,
+        center: Vec3,
+        rotation: Quat,
+        samples: &mut BuoyancyWaterSamples,
+    ) {
+        samples.fit(buoyant.probes.len());
+        for (probe, sample) in buoyant.probes.iter().zip(&mut samples.samples) {
+            let at = probe.world_position(center, rotation);
+            *sample = match self.sample(at.xz()) {
+                Some(water) => WaterPointSample {
+                    surface_height: Some(water.surface),
+                    flow: water.velocity,
+                },
+                None => WaterPointSample::default(),
+            };
+        }
     }
 }
 
@@ -95,7 +115,7 @@ impl FloatingHull {
         Self {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
-            up: Vec3::Z,
+            up: Vec3::Y,
             heading: Vec2::X,
             mass,
             volume,
@@ -119,12 +139,12 @@ pub fn step_hull(
     dt: f32,
 ) -> HullEmission {
     let mut emission = HullEmission::default();
-    let mut force = vec3(0.0, 0.0, -hull.mass * GRAVITY);
+    let mut force = vec3(0.0, -hull.mass * GRAVITY, 0.0);
     let mut flow = Vec3::ZERO;
-    if let Some(sample) = query.sample(hull.position.truncate()) {
-        let bottom = hull.position.z - hull.hull_height * 0.5;
+    if let Some(sample) = query.sample(hull.position.xz()) {
+        let bottom = hull.position.y - hull.hull_height * 0.5;
         let submerged = ((sample.surface - bottom) / hull.hull_height).clamp(0.0, 1.0);
-        force.z += WATER_DENSITY * GRAVITY * hull.volume * submerged;
+        force.y += WATER_DENSITY * GRAVITY * hull.volume * submerged;
         flow = sample.velocity;
         let blend = (dt * PITCH_RATE).min(1.0);
         hull.up = hull.up.lerp(sample.normal, blend).normalize();
@@ -134,20 +154,20 @@ pub fn step_hull(
     hull.velocity += force * (dt / hull.mass);
     hull.position += hull.velocity * dt;
 
-    let planar = hull.position.truncate();
+    let planar = hull.position.xz();
     let near_player = player.is_some_and(|p| planar.distance(p) < SURFACE_WAVE_RANGE);
     if near_player {
-        let stamp = -hull.velocity.z * hull.mass / 1000.0;
+        let stamp = -hull.velocity.y * hull.mass / 1000.0;
         if stamp.abs() > STAMP_MIN {
             emission.stamp = Some((planar, stamp));
         }
-        let slip = hull.velocity.truncate() - flow.truncate();
+        let slip = hull.velocity.xz() - flow.xz();
         if slip.length() > SPRAY_SPEED {
             let bow = planar + hull.heading;
             emission.particle = Some((bow, -hull.heading * slip.length() * 0.05));
         }
     } else {
-        let speed = hull.velocity.truncate().length();
+        let speed = hull.velocity.xz().length();
         if speed > SPRAY_SPEED {
             emission.wake = Some(WakeSurge {
                 position: planar,
@@ -171,9 +191,9 @@ pub fn step_hull(
 }
 
 pub fn submerged_at(camera: Vec3, query: &WaterQuery) -> Option<(f32, WaterBodyId)> {
-    let sample = query.sample(camera.truncate())?;
-    if camera.z < sample.surface {
-        Some((sample.surface - camera.z, sample.body))
+    let sample = query.sample(camera.xz())?;
+    if camera.y < sample.surface {
+        Some((sample.surface - camera.y, sample.body))
     } else {
         None
     }
@@ -190,7 +210,7 @@ pub fn light_shaft_intensity(depth: f32, sun_dot_view: f32, anisotropy: f32, ran
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
+    use crate::simulation::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
 
     #[test]
     fn the_mountain_lake_diving_transition_reads_its_own_body() {
@@ -198,17 +218,17 @@ mod tests {
         query.push(|_| {
             Some(WaterSample {
                 surface: 40.0,
-                normal: Vec3::Z,
+                normal: Vec3::Y,
                 velocity: Vec3::ZERO,
                 depth: 12.0,
                 body: WaterBodyId(3),
             })
         });
-        let diving = submerged_at(vec3(0.0, 0.0, 35.0), &query)
+        let diving = submerged_at(vec3(0.0, 35.0, 0.0), &query)
             .expect("a camera below the +40 m surface is submerged");
         assert!((diving.0 - 5.0).abs() < 1.0e-5);
         assert_eq!(diving.1, WaterBodyId(3));
-        assert!(submerged_at(vec3(0.0, 0.0, 45.0), &query).is_none());
+        assert!(submerged_at(vec3(0.0, 45.0, 0.0), &query).is_none());
     }
 
     #[test]
@@ -226,7 +246,7 @@ mod tests {
         query.push(move |_| {
             Some(WaterSample {
                 surface,
-                normal: Vec3::Z,
+                normal: Vec3::Y,
                 velocity: water,
                 depth: 5.0,
                 body: WaterBodyId::OCEAN,
@@ -248,7 +268,7 @@ mod tests {
             hull.velocity.x
         );
         assert!(hull.position.x > 10.0, "the hull drifted: {}", hull.position.x);
-        assert!(hull.position.z.abs() < 0.1, "the hull floats level: {}", hull.position.z);
+        assert!(hull.position.y.abs() < 0.1, "the hull floats level: {}", hull.position.y);
     }
 
     #[test]
@@ -257,7 +277,7 @@ mod tests {
         query.push(|p| {
             Some(WaterSample {
                 surface: 0.2 * p.x,
-                normal: normal_from_gradient(vec2(0.2, 0.0)),
+                normal: vec3(-0.2, 2.0, 0.0).normalize(),
                 velocity: Vec3::ZERO,
                 depth: 5.0,
                 body: WaterBodyId::OCEAN,
@@ -274,13 +294,13 @@ mod tests {
     fn the_hull_stamps_only_near_the_player() {
         let query = flowing(Vec3::ZERO, 0.0);
         let mut hull = FloatingHull::new(500.0, 1.0);
-        hull.velocity.z = -2.0;
+        hull.velocity.y = -2.0;
         let near = step_hull(&mut hull, &query, Some(Vec2::new(10.0, 0.0)), 1.0 / 60.0);
         assert!(near.stamp.is_some(), "a bobbing hull stamps the surface wave field");
         let (stamp_pos, strength) = near.stamp.unwrap();
         assert!(strength > 0.5, "a descending hull pushes water up: {strength}");
         assert!((stamp_pos.x - 0.0).abs() < 0.1);
-        hull.velocity.z = -2.0;
+        hull.velocity.y = -2.0;
         let far = step_hull(&mut hull, &query, Some(Vec2::new(100.0, 0.0)), 1.0 / 60.0);
         assert!(far.stamp.is_none(), "beyond 40m the hull stops stamping");
     }
@@ -308,8 +328,8 @@ mod tests {
         }
         let query = flowing(Vec3::ZERO, 0.0);
         let mut hull = FloatingHull::new(500.0, 1.0);
-        hull.position = vec3(8.0, 16.0, 0.0);
-        hull.velocity.z = -2.0;
+        hull.position = vec3(8.0, 0.0, 16.0);
+        hull.velocity.y = -2.0;
         let emission = step_hull(&mut hull, &query, Some(Vec2::new(8.0, 16.0)), 1.0 / 60.0);
         let (stamp_pos, strength) = emission.stamp.expect("the hull stamps where it is");
         field.stamp(stamp_pos.x as usize, stamp_pos.y as usize, strength);

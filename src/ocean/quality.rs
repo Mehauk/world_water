@@ -187,7 +187,12 @@ mod tests {
         assert!(!mobile.hex_tiled_lean);
         assert!(!mobile.volumetric_underwater);
         let pc = WaterQualityConfig::tier(WaterQuality::Pc);
-        assert!(pc.waterfall_particles && pc.foam_advected && pc.hex_tiled_lean && pc.volumetric_underwater);
+        assert!(
+            pc.waterfall_particles
+                && pc.foam_advected
+                && pc.hex_tiled_lean
+                && pc.volumetric_underwater
+        );
     }
 
     #[test]
@@ -197,7 +202,9 @@ mod tests {
         assert!((console.surface_wave_ms - 0.1).abs() < 1.0e-6);
         assert!((console.prepass_ms - 0.5).abs() < 1.0e-6);
         assert!(console.total_ms() < 3.0);
-        assert!(swe_step_budget(&WaterQualityConfig::tier(WaterQuality::Console)) <= 0.125 + 1.0e-6);
+        assert!(
+            swe_step_budget(&WaterQualityConfig::tier(WaterQuality::Console)) <= 0.125 + 1.0e-6
+        );
     }
 
     #[test]
@@ -218,7 +225,10 @@ mod tests {
         let console = vram_bytes(&WaterQualityConfig::tier(WaterQuality::Console));
         let pc = vram_bytes(&WaterQualityConfig::tier(WaterQuality::Pc));
         assert!(mobile < console && console < pc);
-        assert!(pc < 512 * 1024 * 1024, "the PC tier must fit a console VRAM budget");
+        assert!(
+            pc < 512 * 1024 * 1024,
+            "the PC tier must fit a console VRAM budget"
+        );
     }
 
     #[test]

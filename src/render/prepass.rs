@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn the_shader_mirrors_the_prepass_math() {
-        let shader = include_str!("shaders/water/water_prepass.wesl");
+        let shader = include_str!("../shaders/water/water_prepass.wesl");
         assert!(shader.contains("f32(h & 0xFFFFu) / 32768.0 - 1.0"));
         assert!(shader.contains("amplitude * wp_value_noise(advected * frequency)"));
         assert!(shader.contains("ndc * (wp.main_tan / wp.wide_tan) * 0.5 + vec2<f32>(0.5, 0.5)"));

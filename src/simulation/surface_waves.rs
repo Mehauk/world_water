@@ -104,7 +104,8 @@ impl SurfaceWaveField {
                     + self.neighbour(x, y + 1, here)
                     + self.neighbour(x, y - 1, here);
                 let held = self.prev[here];
-                next[here] = damping * (held + beta * (held - self.older[here]) + alpha * (sum - 4.0 * held));
+                next[here] = damping
+                    * (held + beta * (held - self.older[here]) + alpha * (sum - 4.0 * held));
             }
         }
         self.older = std::mem::take(&mut self.prev);
@@ -217,12 +218,15 @@ mod tests {
             "the strip that wrapped from behind to the front is cleared: {stale}"
         );
         let kept = field.sample(IVec2::new(12, 8));
-        assert!(kept > 0.5, "waves outside the wrapped strip survive: {kept}");
+        assert!(
+            kept > 0.5,
+            "waves outside the wrapped strip survive: {kept}"
+        );
     }
 
     #[test]
     fn the_shader_mirrors_the_wave_update() {
-        let shader = include_str!("shaders/water/surface_wave.wesl");
+        let shader = include_str!("../shaders/water/surface_wave.wesl");
         assert!(shader.contains(
             "sw_sim.damping * (held + sw_sim.beta * (held - older) + sw_sim.alpha * (sum - 4.0 * held))"
         ));

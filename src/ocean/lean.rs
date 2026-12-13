@@ -75,7 +75,13 @@ impl LeanMoments {
     pub fn blend(tiles: &[(Self, f32)]) -> Self {
         let squares: f32 = tiles.iter().map(|(_, w)| w * w).sum();
         let norm = squares.sqrt().max(1.0e-6);
-        let mut out = Self { bx: 0.0, by: 0.0, mxx: 0.0, myy: 0.0, mxy: 0.0 };
+        let mut out = Self {
+            bx: 0.0,
+            by: 0.0,
+            mxx: 0.0,
+            myy: 0.0,
+            mxy: 0.0,
+        };
         for (tile, w) in tiles {
             let n = w / norm;
             out.bx += n * tile.bx;
@@ -110,9 +116,8 @@ mod tests {
     }
 
     fn gaussian(state: &mut u32) -> f32 {
-        (lcg(state) + lcg(state) + lcg(state) + lcg(state) + lcg(state) + lcg(state)
-            - 3.0)
-            / 0.70710678
+        (lcg(state) + lcg(state) + lcg(state) + lcg(state) + lcg(state) + lcg(state) - 3.0)
+            / std::f32::consts::FRAC_1_SQRT_2
     }
 
     #[test]
@@ -124,7 +129,11 @@ mod tests {
         let moments = LeanMoments::from_slopes(&slopes);
         let c = moments.covariance();
         assert!((c[0][0] - 0.01).abs() < 0.001, "xx variance: {}", c[0][0]);
-        assert!((c[1][1] - 0.0025).abs() < 0.0005, "yy variance: {}", c[1][1]);
+        assert!(
+            (c[1][1] - 0.0025).abs() < 0.0005,
+            "yy variance: {}",
+            c[1][1]
+        );
         assert!(c[0][1].abs() < 0.0005, "uncorrelated axes: {}", c[0][1]);
         let (ax, ay) = moments.alphas();
         assert!((ay - 0.1).abs() < 0.005, "major alpha tracks sigma: {ay}");
@@ -133,14 +142,26 @@ mod tests {
 
     #[test]
     fn the_flow_rotation_preserves_the_lobe_shape() {
-        let moments = LeanMoments { bx: 0.02, by: -0.01, mxx: 0.02, myy: 0.008, mxy: 0.004 };
+        let moments = LeanMoments {
+            bx: 0.02,
+            by: -0.01,
+            mxx: 0.02,
+            myy: 0.008,
+            mxy: 0.004,
+        };
         let (before_hi, before_lo) = moments.eigenvalues();
         for k in 0..12 {
             let theta = k as f32 * std::f32::consts::FRAC_PI_6;
             let rotated = moments.rotate(theta.cos(), theta.sin());
             let (hi, lo) = rotated.eigenvalues();
-            assert!((hi - before_hi).abs() < 1.0e-4, "major eigenvalue drifts: {hi}");
-            assert!((lo - before_lo).abs() < 1.0e-4, "minor eigenvalue drifts: {lo}");
+            assert!(
+                (hi - before_hi).abs() < 1.0e-4,
+                "major eigenvalue drifts: {hi}"
+            );
+            assert!(
+                (lo - before_lo).abs() < 1.0e-4,
+                "minor eigenvalue drifts: {lo}"
+            );
             let c = rotated.covariance();
             let trace = c[0][0] + c[1][1];
             let original = moments.covariance();
@@ -153,7 +174,7 @@ mod tests {
 
     #[test]
     fn the_shader_mirrors_the_lean_math() {
-        let shader = include_str!("shaders/water/lean.wesl");
+        let shader = include_str!("../shaders/water/lean.wesl");
         assert!(shader.contains("mxx - bx * bx"));
         assert!(shader.contains("cs * cs * c00 - 2.0 * sn * cs * c01 + sn * sn * c11"));
         assert!(shader.contains("sxx + rbx * rbx"));
@@ -163,7 +184,13 @@ mod tests {
 
     #[test]
     fn the_covariance_preserving_blend_keeps_variance() {
-        let tile = LeanMoments { bx: 0.0, by: 0.0, mxx: 0.01, myy: 0.004, mxy: 0.0 };
+        let tile = LeanMoments {
+            bx: 0.0,
+            by: 0.0,
+            mxx: 0.01,
+            myy: 0.004,
+            mxy: 0.0,
+        };
         let blended = LeanMoments::blend(&[(tile, 1.0), (tile, 0.5), (tile, 0.5)]);
         assert!(
             (blended.mxx - tile.mxx).abs() < 1.0e-6,
@@ -176,7 +203,10 @@ mod tests {
             blended.myy
         );
         let linear: f32 = tile.mxx * (1.0f32 + 0.25 + 0.25) / 4.0;
-        assert!(linear < tile.mxx, "naive mean-blending would shrink: {linear}");
+        assert!(
+            linear < tile.mxx,
+            "naive mean-blending would shrink: {linear}"
+        );
     }
 
     #[test]
@@ -209,7 +239,8 @@ mod tests {
             means.bx,
             fine.bx
         );
-        let avg_mxx: f32 = block_squares.iter().map(|b| b.mxx).sum::<f32>() / block_squares.len() as f32;
+        let avg_mxx: f32 =
+            block_squares.iter().map(|b| b.mxx).sum::<f32>() / block_squares.len() as f32;
         assert!(
             (avg_mxx - fine.mxx).abs() < 0.1,
             "block second moments track the fine moments: {avg_mxx} vs {}",
