@@ -93,16 +93,18 @@ fn swe_waterfall(
     blocked: bool,
     u: f32,
     up_depth: f32,
+    drain: f32,
     up_terrain: f32,
     down_terrain: f32,
-    origin: vec3<f32>,
+    origin: vec2<f32>,
     drift: vec3<f32>,
 ) -> vec2<f32> {
+    let available = max(up_depth - drain, 0.0);
     let drops = up_terrain > down_terrain + sim.step_height;
-    if (blocked || !(drops && up_depth > SWE_WALL_EPSILON && u != 0.0)) {
+    if (blocked || !(drops && available > SWE_WALL_EPSILON && u != 0.0)) {
         return vec2<f32>(0.0, 0.0);
     }
-    let flux = swe_face_flux(up_depth, u);
+    let flux = swe_face_flux(available, u);
     let count = u32((swe_debt[debt] + flux) / sim.particle_volume);
     let base = atomicAdd(&swe_args[SWE_ARG_ALIVE], count);
     if (base + count > sim.max_particles) {
@@ -110,8 +112,8 @@ fn swe_waterfall(
         return vec2<f32>(0.0, 0.0);
     }
     swe_debt[debt] = swe_debt[debt] + flux - f32(count) * sim.particle_volume;
-    let surface = up_terrain + up_depth - flux / (sim.texel * sim.texel);
-    swe_spawn_run(base, count, origin, drift);
+    let surface = up_terrain + available - flux / (sim.texel * sim.texel);
+    swe_spawn_run(base, count, vec3<f32>(origin, surface), drift);
     return vec2<f32>(flux / (sim.texel * sim.texel), 1.0);
 }
 
@@ -135,8 +137,8 @@ fn swe_particles_create(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (u >= 0.0) {
             let blocked = (swe_walls[face] & SWE_WALL_X) != 0u;
             let down = textureLoad(swe_terrain, east, 0).x;
-            let origin = vec3<f32>(f32(gid.x + 1u) * sim.texel, f32(gid.y) * sim.texel, 0.0);
-            let result = swe_waterfall(face, face, blocked, u, up_depth, up_terrain, down, origin, vec3<f32>(u, 0.0, 0.0));
+            let origin = vec2<f32>(f32(gid.x + 1u) * sim.texel, f32(gid.y) * sim.texel);
+            let result = swe_waterfall(face, face, blocked, u, up_depth, drain, up_terrain, down, origin, vec3<f32>(u, 0.0, 0.0));
             drain = drain + result.x;
             swe_wf_x[face] = u32(result.y);
         }
@@ -148,8 +150,8 @@ fn swe_particles_create(@builtin(global_invocation_id) gid: vec3<u32>) {
             let blocked = (swe_walls[face] & SWE_WALL_X) != 0u;
             let west = vec2<i32>(gx - 1, gy);
             let down = textureLoad(swe_terrain, west, 0).x;
-            let origin = vec3<f32>(f32(gid.x) * sim.texel, f32(gid.y) * sim.texel, 0.0);
-            let result = swe_waterfall(face, face, blocked, u, up_depth, up_terrain, down, origin, vec3<f32>(u, 0.0, 0.0));
+            let origin = vec2<f32>(f32(gid.x) * sim.texel, f32(gid.y) * sim.texel);
+            let result = swe_waterfall(face, face, blocked, u, up_depth, drain, up_terrain, down, origin, vec3<f32>(u, 0.0, 0.0));
             drain = drain + result.x;
             swe_wf_x[face] = u32(result.y);
         }
@@ -162,8 +164,8 @@ fn swe_particles_create(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (v >= 0.0) {
             let blocked = (swe_walls[face] & SWE_WALL_Y) != 0u;
             let down = textureLoad(swe_terrain, north, 0).x;
-            let origin = vec3<f32>(f32(gid.x) * sim.texel, f32(gid.y + 1u) * sim.texel, 0.0);
-            let result = swe_waterfall(face, debt, blocked, v, up_depth, up_terrain, down, origin, vec3<f32>(0.0, v, 0.0));
+            let origin = vec2<f32>(f32(gid.x) * sim.texel, f32(gid.y + 1u) * sim.texel);
+            let result = swe_waterfall(face, debt, blocked, v, up_depth, drain, up_terrain, down, origin, vec3<f32>(0.0, v, 0.0));
             drain = drain + result.x;
             swe_wf_y[face] = u32(result.y);
         }
@@ -176,8 +178,8 @@ fn swe_particles_create(@builtin(global_invocation_id) gid: vec3<u32>) {
             let blocked = (swe_walls[face] & SWE_WALL_Y) != 0u;
             let south = vec2<i32>(gx, gy - 1);
             let down = textureLoad(swe_terrain, south, 0).x;
-            let origin = vec3<f32>(f32(gid.x) * sim.texel, f32(gid.y) * sim.texel, 0.0);
-            let result = swe_waterfall(face, debt, blocked, v, up_depth, up_terrain, down, origin, vec3<f32>(0.0, v, 0.0));
+            let origin = vec2<f32>(f32(gid.x) * sim.texel, f32(gid.y) * sim.texel);
+            let result = swe_waterfall(face, debt, blocked, v, up_depth, drain, up_terrain, down, origin, vec3<f32>(0.0, v, 0.0));
             drain = drain + result.x;
             swe_wf_y[face] = u32(result.y);
         }

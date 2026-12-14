@@ -200,7 +200,7 @@ pub struct WaterParams {
     pub optics: WaterOptics,
     pub swell_edge_length: f32,
     pub reflection_sphere_on: f32,
-    pub pad0: f32,
+    pub ocean_body: f32,
     pub pad1: f32,
     pub reflection_sphere: Vec4,
 }
@@ -219,7 +219,7 @@ impl Default for WaterParams {
             optics: WaterOptics::default(),
             swell_edge_length: 0.0,
             reflection_sphere_on: 0.0,
-            pad0: 0.0,
+            ocean_body: 0.0,
             pad1: 0.0,
             reflection_sphere: Vec4::ZERO,
         }
@@ -877,6 +877,7 @@ pub(crate) fn setup_water_surface(
         extension: WaterMaterialExt {
             params: WaterParams {
                 refraction: sea_state.refraction,
+                ocean_body: 1.0,
                 ..default()
             },
             swells: sea_state.effective_swells(),
@@ -1026,9 +1027,9 @@ mod tests {
     #[test]
     fn the_optics_shader_carries_the_sphere_correction() {
         let optics = include_str!("../shaders/water/optics.wesl");
-        assert!(optics.contains("sqrt(max(f * f - g, 0.0)) - f"));
-        assert!(optics.contains("ec + view_dir * t"));
-        assert!(optics.contains("sphere_corrected_eye(eye, sphere.xyz, sphere.w, to_surface) + sphere.xyz"));
+        assert!(optics.contains("let sagitta = radius - sqrt(max(radius * radius - lateral * lateral, 0.0));"));
+        assert!(optics.contains("return normalize(to_eye - up * sagitta);"));
+        assert!(!optics.contains("sphere_corrected_eye"));
         let water = include_str!("../shaders/water/water.wesl");
         assert!(
             water.contains(
@@ -1238,6 +1239,27 @@ mod tests {
     fn the_shader_mirrors_the_nyquist_band() {
         let source = include_str!("../shaders/water/swell_types.wesl");
         assert!(source.contains("smoothstep(2.0 * edge_len, 4.0 * edge_len, wavelength)"));
+    }
+
+    #[test]
+    fn the_fft_vertex_path_selects_the_mip_the_ring_can_resolve() {
+        let source = include_str!("../shaders/water/fft.wesl");
+        assert!(
+            source.contains(&format!(
+                "const FFT_TILE_TEXELS: f32 = {:.1};",
+                crate::ocean::fft::FFT_RESOLUTION as f32
+            )),
+            "the shader must know the baked tile resolution to pick a mip"
+        );
+        assert!(
+            source.contains("max(log2(edge_len * FFT_TILE_TEXELS / tile_size), 0.0)"),
+            "the mip must track the ring's vertex spacing"
+        );
+        assert!(
+            source.contains("fft_sample_vertex_layer(fft_swell_displacement")
+                && source.contains("fft_sample_vertex_layer(fft_chop_displacement"),
+            "both vertex bands must go through the mip-selected sampler"
+        );
     }
 
     #[test]

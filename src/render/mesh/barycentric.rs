@@ -1,15 +1,15 @@
 use bevy::prelude::*;
 
 pub const SUBD_M0: [[f32; 3]; 3] = [
+    [0.0, 0.0, 1.0],
     [1.0, 0.0, 0.0],
     [0.5, 0.5, 0.0],
-    [0.0, 0.0, 1.0],
 ];
 
 pub const SUBD_M1: [[f32; 3]; 3] = [
-    [0.5, 0.5, 0.0],
     [0.0, 1.0, 0.0],
     [0.0, 0.0, 1.0],
+    [0.5, 0.5, 0.0],
 ];
 
 pub fn mat3_mul(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
@@ -64,12 +64,12 @@ mod tests {
         let parent = unit_triangle();
         let child0 = subd_vertex_positions(0b10, parent);
         let child1 = subd_vertex_positions(0b11, parent);
-        assert_eq!(child0[0], parent[0]);
-        assert_eq!(child0[1], vec3(0.5, 0.0, 0.0));
-        assert_eq!(child0[2], parent[2]);
-        assert_eq!(child1[0], vec3(0.5, 0.0, 0.0));
-        assert_eq!(child1[1], parent[1]);
-        assert_eq!(child1[2], parent[2]);
+        assert_eq!(child0[0], parent[2]);
+        assert_eq!(child0[1], parent[0]);
+        assert_eq!(child0[2], vec3(0.5, 0.0, 0.0));
+        assert_eq!(child1[0], parent[1]);
+        assert_eq!(child1[1], parent[2]);
+        assert_eq!(child1[2], vec3(0.5, 0.0, 0.0));
         let area_parent = mat3_det([
             [parent[0].x, parent[0].y, 1.0],
             [parent[1].x, parent[1].y, 1.0],
@@ -106,6 +106,30 @@ mod tests {
                 assert!((row.iter().sum::<f32>() - 1.0).abs() < 1.0e-6);
             }
             assert!((mat3_det(matrix).abs() - 0.5).abs() < 1.0e-6);
+        }
+    }
+
+    fn aspect(triangle: [Vec3; 3]) -> f32 {
+        let edges = [
+            triangle[0].distance(triangle[1]),
+            triangle[1].distance(triangle[2]),
+            triangle[2].distance(triangle[0]),
+        ];
+        edges.into_iter().fold(0.0f32, f32::max) / edges.into_iter().fold(f32::MAX, f32::min)
+    }
+
+    #[test]
+    fn deep_children_keep_aspect_ratio() {
+        let roots = [
+            [vec3(0.0, 0.0, 0.0), vec3(2.0, 0.0, 0.0), vec3(1.0, 0.0, 1.0)],
+            [vec3(0.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0)],
+            [vec3(0.0, 0.0, 0.0), vec3(2.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0)],
+        ];
+        for root in roots {
+            for key in (0x1_0000..0x2_0000).step_by(1024) {
+                let ratio = aspect(subd_vertex_positions(key, root));
+                assert!(ratio < 4.0, "key {key:x} aspect {ratio}");
+            }
         }
     }
 

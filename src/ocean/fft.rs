@@ -357,8 +357,9 @@ impl FftSwellField {
         )
     }
 
-    pub fn height_at(&self, x: f32, z: f32, time: f32) -> f32 {
-        crate::render::gerstner_height(|x, z| self.offset_at(x, z, time), x, z)
+    pub fn height_at(&self, x: f32, z: f32, time: f32, gain: f32) -> f32 {
+        let drift = self.offset_at(x, z, time) * gain;
+        self.offset_at(x - drift.x, z - drift.z, time).y * gain
     }
 }
 
@@ -839,9 +840,35 @@ mod tests {
         let field = &band.swell_field;
         for step in 0..16 {
             let time = step as f32 * band.loop_period / 16.0;
-            let height = field.height_at(3.0, -5.0, time);
+            let height = field.height_at(3.0, -5.0, time, 1.0);
             assert!(height.is_finite());
         }
+    }
+
+    #[test]
+    fn the_swell_gain_scales_the_drift_with_the_height() {
+        let band = bake_band(&tiny_config());
+        let field = &band.swell_field;
+        let time = band.loop_period / 3.0;
+        for step in 0..8 {
+            let at = step as f32 * 1.3;
+            assert_eq!(
+                field.height_at(at, -at, time, 0.0),
+                0.0,
+                "zero gain is a flat calm"
+            );
+        }
+        let mut differs = 0.0f32;
+        for step in 0..8 {
+            let at = step as f32 * 1.7 - 3.0;
+            let scaled = field.height_at(at, -at, time, 0.5);
+            let naive = field.height_at(at, -at, time, 1.0) * 0.5;
+            differs += (scaled - naive).abs();
+        }
+        assert!(
+            differs > 1.0e-6,
+            "the drift must move with the gain, not stay at full strength"
+        );
     }
 
     fn band_stats(config: &FftBandConfig) -> (f32, f32, f32, f32) {

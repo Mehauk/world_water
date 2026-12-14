@@ -41,15 +41,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var ctx: WaterContext;
     ctx.p = pbr_input.world_position.xyz;
     let flood = flood_depth_at(ctx.p.xz);
+    let ocean_body = water.ocean_body > 0.5;
     var open_coast: bool = false;
     @if(WATER_COAST) {
-        open_coast = terrain_spill_at(ctx.p.xz) <= water.water_height + coast.swash_reach;
-        if (!open_coast && flood <= 0.0) {
+        open_coast = ocean_body && terrain_spill_at(ctx.p.xz) <= water.water_height + coast.swash_reach;
+        if (ocean_body && !open_coast && flood <= 0.0) {
             discard;
         }
     }
     @if(!WATER_COAST) {
-        if (flood <= 0.0) {
+        if (ocean_body && flood <= 0.0) {
             discard;
         }
     }
@@ -60,12 +61,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0);
     var coast_feather: f32 = coast.feather_depth;
     @if(WATER_COAST) {
-        geo_depth = max(ctx.p.y - terrain_height_at(ctx.p.xz), 0.0);
+        let coast_ground = terrain_height_at(ctx.p.xz);
+        geo_depth = max(ctx.p.y - coast_ground, 0.0);
         if (open_coast) {
             edge_fade = 1.0;
-            coast_lap = coast_wave(ctx.p.xz, water.time, geo_depth);
+            coast_lap = coast_wave(ctx.p.xz, water.time, max(max(water.water_height - coast_ground, 0.0), flood));
             coast_feather = coast.feather_depth * max(length(terrain_gradient_at(ctx.p.xz)), WATER_COAST_SLOPE_FLOOR);
         }
+    }
+    if (!ocean_body) {
+        edge_fade = flood_fade(max(flood, max(water.water_height - terrain_height_at(ctx.p.xz), 0.0)));
     }
 
     ctx.detail = vec2<f32>(0.0);

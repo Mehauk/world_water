@@ -181,7 +181,7 @@ pub fn bake_water_field(
         }
     }
 
-    let distance = signed_distance(&wet, spec.resolution, spec.texel().x);
+    let distance = signed_distance(&wet, spec.resolution, spec.texel());
     BakedWaterField {
         spec,
         height,
@@ -191,24 +191,24 @@ pub fn bake_water_field(
     }
 }
 
-fn signed_distance(wet: &[bool], resolution: u32, texel: f32) -> Vec<f32> {
+fn signed_distance(wet: &[bool], resolution: u32, texel: Vec2) -> Vec<f32> {
     let n = resolution as usize;
-    let inside_wet = distance_transform(wet, n);
+    let inside_wet = distance_transform(wet, n, texel);
     let dry: Vec<bool> = wet.iter().map(|w| !*w).collect();
-    let inside_dry = distance_transform(&dry, n);
+    let inside_dry = distance_transform(&dry, n, texel);
     (0..n * n)
         .map(|i| {
             if wet[i] {
-                inside_dry[i] * texel
+                inside_dry[i]
             } else {
-                -inside_wet[i] * texel
+                -inside_wet[i]
             }
         })
         .collect()
 }
 
-fn distance_transform(mask: &[bool], n: usize) -> Vec<f32> {
-    let diagonal = std::f32::consts::SQRT_2;
+fn distance_transform(mask: &[bool], n: usize, texel: Vec2) -> Vec<f32> {
+    let diagonal = texel.x.hypot(texel.y);
     let mut dist = vec![f32::MAX / 4.0; n * n];
     for i in 0..n * n {
         if mask[i] {
@@ -220,10 +220,10 @@ fn distance_transform(mask: &[bool], n: usize) -> Vec<f32> {
             let i = y * n + x;
             let mut best = dist[i];
             if x > 0 {
-                best = best.min(dist[i - 1] + 1.0);
+                best = best.min(dist[i - 1] + texel.x);
             }
             if y > 0 {
-                best = best.min(dist[i - n] + 1.0);
+                best = best.min(dist[i - n] + texel.y);
             }
             if x > 0 && y > 0 {
                 best = best.min(dist[i - n - 1] + diagonal);
@@ -239,10 +239,10 @@ fn distance_transform(mask: &[bool], n: usize) -> Vec<f32> {
             let i = y * n + x;
             let mut best = dist[i];
             if x + 1 < n {
-                best = best.min(dist[i + 1] + 1.0);
+                best = best.min(dist[i + 1] + texel.x);
             }
             if y + 1 < n {
-                best = best.min(dist[i + n] + 1.0);
+                best = best.min(dist[i + n] + texel.y);
             }
             if x + 1 < n && y + 1 < n {
                 best = best.min(dist[i + n + 1] + diagonal);

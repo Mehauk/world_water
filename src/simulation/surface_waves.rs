@@ -164,10 +164,10 @@ impl SurfaceWaveField {
         self.prev[y * self.size + x]
     }
 
-    pub fn normal_at(&self, texel: IVec2) -> Vec3 {
+    pub fn normal_at(&self, texel: IVec2, texel_size: f32) -> Vec3 {
         let dhx = self.sample(texel + IVec2::X) - self.sample(texel - IVec2::X);
         let dhy = self.sample(texel + IVec2::Y) - self.sample(texel - IVec2::Y);
-        vec3(-dhx, -dhy, 2.0).normalize()
+        vec3(-dhx, 2.0 * texel_size, -dhy).normalize()
     }
 }
 
@@ -186,6 +186,22 @@ mod tests {
         assert!(
             field.height().iter().all(|h| h.is_finite()) && peak <= 1.0,
             "the wave stays bounded: {peak}"
+        );
+    }
+
+    #[test]
+    fn the_normal_of_a_rising_slope_tilts_back() {
+        let mut field = SurfaceWaveField::new(16, SurfaceWaveParams::default());
+        field.stamp(6, 5, 1.0);
+        let steep = field.normal_at(IVec2::new(5, 5), 0.5);
+        assert!(
+            steep.x < 0.0 && steep.y > 0.0 && steep.z.abs() < 1.0e-6,
+            "height rising with +x tilts the normal to -x, up stays +y: {steep}"
+        );
+        let flat = field.normal_at(IVec2::new(5, 5), 10.0);
+        assert!(
+            flat.y > steep.y,
+            "coarser texels flatten the same height step: {flat} vs {steep}"
         );
     }
 

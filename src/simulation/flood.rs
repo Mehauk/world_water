@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use bevy::prelude::*;
 
 use crate::simulation::swe::{
-    SWEGrid, SWEParams, SWEParticleParams, SWEParticles, swe_compact_particles,
+    SWEGrid, SWEParams, SWEParticleParams, SWEParticles, swe_apply_wind, swe_compact_particles,
     swe_step_with_particles,
 };
 use bevy_shader_kit::{WorldGridSpec, smoothstep};
@@ -605,11 +605,13 @@ pub struct SweFloodField {
     pub resolution: UVec2,
     pub bounds_min: Vec2,
     pub inv_size: Vec2,
+    pub wind: Vec2,
     cell: Vec2,
     grid: SWEGrid,
     particles: SWEParticles,
     soil: Vec<f32>,
     sea: Vec<bool>,
+    rain: Vec<f32>,
     probed: f32,
     changed: bool,
     revision: u64,
@@ -621,6 +623,7 @@ impl Default for SweFloodField {
             resolution: UVec2::ZERO,
             bounds_min: Vec2::ZERO,
             inv_size: Vec2::ZERO,
+            wind: Vec2::ZERO,
             cell: Vec2::ONE,
             grid: SWEGrid::new(0, 0, SWEParams::default()),
             particles: SWEParticles::new(
@@ -629,6 +632,7 @@ impl Default for SweFloodField {
             ),
             soil: Vec::new(),
             sea: Vec::new(),
+            rain: Vec::new(),
             probed: f32::NEG_INFINITY,
             changed: false,
             revision: 0,
@@ -651,11 +655,13 @@ impl SweFloodField {
             resolution,
             bounds_min,
             inv_size: Vec2::splat(1.0) / size,
+            wind: Vec2::ZERO,
             cell,
             grid,
             particles,
             soil: vec![0.0; count],
             sea: vec![false; count],
+            rain: vec![0.0; count],
             probed: f32::NEG_INFINITY,
             changed: false,
             revision: 0,
@@ -675,7 +681,14 @@ impl SweFloodField {
     }
 
     pub fn render_depths(&self) -> Vec<f32> {
-        self.grid.depth.iter().map(|depth| depth.max(0.0)).collect()
+        let mut rendered = Vec::with_capacity(self.grid.depth.len());
+        self.render_depths_into(&mut rendered);
+        rendered
+    }
+
+    pub fn render_depths_into(&self, out: &mut Vec<f32>) {
+        out.clear();
+        out.extend(self.grid.depth.iter().map(|depth| depth.max(0.0)));
     }
 
     pub fn is_simulated(&self) -> bool {
@@ -709,10 +722,17 @@ impl SweFloodField {
             self.seed_sea();
             self.changed = true;
         }
-        let rain = vec![0.0; self.grid.depth.len()];
+        if self.rain.len() != self.grid.depth.len() {
+            self.rain = vec![0.0; self.grid.depth.len()];
+        }
+        self.rain.iter_mut().for_each(|value| *value = 0.0);
         self.grid.params.time_step = dt / SWE_SUBSTEPS as f32;
+        let sub_dt = self.grid.params.time_step;
         for _ in 0..SWE_SUBSTEPS {
-            swe_step_with_particles(&mut self.grid, &mut self.particles, &rain);
+            if self.wind != Vec2::ZERO {
+                swe_apply_wind(&mut self.grid, self.wind, sub_dt);
+            }
+            swe_step_with_particles(&mut self.grid, &mut self.particles, &self.rain);
             self.hold_to_sea(sea_level);
         }
         swe_compact_particles(&mut self.particles);
@@ -1714,6 +1734,61 @@ mod tests {
             field.wetness()[inland],
             1.0,
             "and saturates the sand under it"
+        );
+    }
+
+    struct FlatBasin;
+
+    impl SeaBed for FlatBasin {
+        fn ground_height(&self, x: f32, _z: f32) -> f32 {
+            if x.abs() < 3.0 {
+                -1.0
+            } else {
+                0.0
+            }
+        }
+
+        fn spill_height(&self, x: f32, z: f32) -> f32 {
+            self.ground_height(x, z)
+        }
+
+        fn texel(&self) -> Vec2 {
+            Vec2::ONE
+        }
+    }
+
+    fn swe_flat_basin() -> SweFloodField {
+        let mut field =
+            SweFloodField::new(UVec2::new(16, 1), Vec2::new(-8.0, 0.0), Vec2::new(16.0, 1.0));
+        field.reset(&FlatBasin, -5.0);
+        field.pour_at(-1.0, 0.5, 0.3);
+        field.pour_at(0.0, 0.5, 0.3);
+        field
+    }
+
+    #[test]
+    fn wind_piles_the_flood_on_the_leeward_shore() {
+        let mut calm = swe_flat_basin();
+        for _ in 0..1500 {
+            calm.step(&FlatBasin, -5.0, 1.0 / 64.0);
+        }
+        let calm_windward: f32 = calm.depths()[6..9].iter().sum();
+        let calm_leeward: f32 = calm.depths()[9..12].iter().sum();
+        assert!(
+            calm_leeward < calm_windward * 1.05,
+            "a calm symmetric basin settles symmetrically: {calm_leeward} vs {calm_windward}"
+        );
+
+        let mut windy = swe_flat_basin();
+        windy.wind = vec2(0.05, 0.0);
+        for _ in 0..1500 {
+            windy.step(&FlatBasin, -5.0, 1.0 / 64.0);
+        }
+        let windward: f32 = windy.depths()[6..9].iter().sum();
+        let leeward: f32 = windy.depths()[9..12].iter().sum();
+        assert!(
+            leeward > windward * 1.05,
+            "the wind must pile the flood leeward: {leeward} vs {windward}"
         );
     }
 

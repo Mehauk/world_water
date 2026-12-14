@@ -95,6 +95,8 @@ impl Plugin for WaterPlugin {
 
         app.init_resource::<SeaState>()
             .init_resource::<SeaViewer>()
+            .init_resource::<SurfaceForcing>()
+            .init_resource::<WaterQualityConfig>()
             .add_systems(Startup, render::setup_water_surface)
             .add_systems(
                 Update,

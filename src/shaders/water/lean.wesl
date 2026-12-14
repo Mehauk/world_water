@@ -21,7 +21,7 @@ var lean_moments: texture_2d<f32>;
 var lean_flow: texture_2d<f32>;
 
 @group(0) @binding(4)
-var lean_out_mean: texture_storage_2d<rg16float, write>;
+var lean_out_mean: texture_storage_2d<rg32float, write>;
 
 @group(0) @binding(5)
 var lean_out_moments: texture_storage_2d<rgba16float, write>;
@@ -97,7 +97,20 @@ fn lean_tile_id(corner: vec2<i32>) -> u32 {
     return h;
 }
 
-fn lean_atlas_texel(corner: vec2<i32>, world: vec2<f32>, rot: mat2x2<f32>) -> vec2<i32> {
+fn lean_flow_texel(world_xy: vec2<f32>) -> vec2<i32> {
+    let dims = vec2<i32>(textureDimensions(lean_flow));
+    let cell = vec2<i32>(floor(world_xy / ls.texel));
+    return vec2<i32>(
+        ((cell.x % dims.x) + dims.x) % dims.x,
+        ((cell.y % dims.y) + dims.y) % dims.y,
+    );
+}
+
+fn lean_wrap_texel(p: vec2<i32>, dims: vec2<i32>) -> vec2<i32> {
+    return vec2<i32>(((p.x % dims.x) + dims.x) % dims.x, ((p.y % dims.y) + dims.y) % dims.y);
+}
+
+fn lean_atlas_texels(corner: vec2<i32>, world: vec2<f32>, rot: mat2x2<f32>) -> vec2<f32> {
     let hash = lean_tile_id(corner);
     let off = vec2<f32>(
         f32((hash >> 4u) % 1024u) / 1024.0,
@@ -105,7 +118,36 @@ fn lean_atlas_texel(corner: vec2<i32>, world: vec2<f32>, rot: mat2x2<f32>) -> ve
     ) * ls.atlas_size;
     let local = rot * (world - lean_center(corner)) + off;
     let wrapped = local - floor(local / ls.atlas_size) * ls.atlas_size;
-    return vec2<i32>(i32(wrapped.x), i32(wrapped.y));
+    let dims = vec2<f32>(vec2<i32>(textureDimensions(lean_mean)));
+    return wrapped * (dims / ls.atlas_size);
+}
+
+fn lean_mean_bilinear(texels: vec2<f32>) -> vec2<f32> {
+    let dims = vec2<i32>(textureDimensions(lean_mean));
+    let pos = texels - vec2<f32>(0.5);
+    let lo = floor(pos);
+    let f = pos - lo;
+    let lx = i32(lo.x);
+    let ly = i32(lo.y);
+    let a = textureLoad(lean_mean, lean_wrap_texel(vec2<i32>(lx, ly), dims), 0).xy;
+    let b = textureLoad(lean_mean, lean_wrap_texel(vec2<i32>(lx + 1, ly), dims), 0).xy;
+    let c = textureLoad(lean_mean, lean_wrap_texel(vec2<i32>(lx, ly + 1), dims), 0).xy;
+    let d = textureLoad(lean_mean, lean_wrap_texel(vec2<i32>(lx + 1, ly + 1), dims), 0).xy;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+fn lean_moments_bilinear(texels: vec2<f32>) -> vec3<f32> {
+    let dims = vec2<i32>(textureDimensions(lean_moments));
+    let pos = texels - vec2<f32>(0.5);
+    let lo = floor(pos);
+    let f = pos - lo;
+    let lx = i32(lo.x);
+    let ly = i32(lo.y);
+    let a = textureLoad(lean_moments, lean_wrap_texel(vec2<i32>(lx, ly), dims), 0).xyz;
+    let b = textureLoad(lean_moments, lean_wrap_texel(vec2<i32>(lx + 1, ly), dims), 0).xyz;
+    let c = textureLoad(lean_moments, lean_wrap_texel(vec2<i32>(lx, ly + 1), dims), 0).xyz;
+    let d = textureLoad(lean_moments, lean_wrap_texel(vec2<i32>(lx + 1, ly + 1), dims), 0).xyz;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 @compute @workgroup_size(8, 8)
@@ -119,7 +161,6 @@ fn lean_synthesize(@builtin(global_invocation_id) gid: vec3<u32>) {
     let theta = atan2(flow.y, flow.x) * ls.flow_gain;
     let cs = cos(theta);
     let sn = sin(theta);
-    let rot = mat2x2<f32>(cs, -sn, sn, cs);
     let tri = lean_lattice(world);
     var bx = 0.0;
     var by = 0.0;
@@ -131,11 +172,17 @@ fn lean_synthesize(@builtin(global_invocation_id) gid: vec3<u32>) {
     let mean_norm = max(tri.w0 + tri.w1 + tri.w2, 1.0e-6);
     let cov_norm = max(tri.w0 * tri.w0 + tri.w1 * tri.w1 + tri.w2 * tri.w2, 1.0e-6);
     for (var k: u32 = 0u; k < 3u; k = k + 1u) {
+        let centre = lean_center(corners[k]);
+        let hex_flow = textureLoad(lean_flow, lean_flow_texel(centre), 0).xy;
+        let hex_theta = atan2(hex_flow.y, hex_flow.x) * ls.flow_gain;
+        let hcs = cos(hex_theta);
+        let hsn = sin(hex_theta);
+        let rot = mat2x2<f32>(hcs, -hsn, hsn, hcs);
         let m = weights[k] / mean_norm;
         let n = weights[k] / sqrt(cov_norm);
-        let texel = lean_atlas_texel(corners[k], world, rot);
-        let mean = textureLoad(lean_mean, texel, 0).xy;
-        let moments = textureLoad(lean_moments, texel, 0).xyz;
+        let texels = lean_atlas_texels(corners[k], world, rot);
+        let mean = lean_mean_bilinear(texels);
+        let moments = lean_moments_bilinear(texels);
         bx += m * mean.x;
         by += m * mean.y;
         mxx += n * n * (moments.x - mean.x * mean.x);

@@ -85,15 +85,15 @@ fn subd_ocean(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 const SUBD_M0: SubdMat = SubdMat(array<vec3<f32>, 3>(
+    vec3<f32>(0.0, 0.0, 1.0),
     vec3<f32>(1.0, 0.0, 0.0),
     vec3<f32>(0.5, 0.5, 0.0),
-    vec3<f32>(0.0, 0.0, 1.0),
 ));
 
 const SUBD_M1: SubdMat = SubdMat(array<vec3<f32>, 3>(
-    vec3<f32>(0.5, 0.5, 0.0),
     vec3<f32>(0.0, 1.0, 0.0),
     vec3<f32>(0.0, 0.0, 1.0),
+    vec3<f32>(0.5, 0.5, 0.0),
 ));
 
 fn subd_identity() -> SubdMat {

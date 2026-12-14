@@ -194,6 +194,71 @@ mod tests {
         assert!(source.contains("const SUBD_SORT_BUCKETS: u32 = 2048u;"));
         assert!(source.contains("const SUBD_SORT_DIGIT_BITS: u32 = 11u;"));
         assert!(source.contains("const SUBD_SORT_THREADS: u32 = 64u;"));
+        assert!(!source.contains("if (tid != 0u)"));
+        assert!(source.contains("fn subd_scan_block_sums"));
+        assert!(source.contains("subd_wg_scan_blocks[tid] = subd_wg_scan_blocks[tid] + add;"));
+        assert!(source.contains("return subd_wg_scan_blocks[tid] - own;"));
+        assert!(source.contains("subd_sort_bases[bucket] = subd_wg_scan_blocks[SUBD_SORT_THREADS - 1u];"));
+    }
+
+    fn blocked_exclusive_scan(values: &[u32], per_thread: usize) -> Vec<u32> {
+        let threads = values.len() / per_thread;
+        let mut within = vec![0u32; values.len()];
+        let mut own = vec![0u32; threads];
+        for t in 0..threads {
+            let mut running = 0u32;
+            for k in 0..per_thread {
+                let i = t * per_thread + k;
+                within[i] = running;
+                running += values[i];
+            }
+            own[t] = running;
+        }
+        let mut inclusive = own.clone();
+        let mut stride = 1usize;
+        while stride < threads {
+            let snapshot = inclusive.clone();
+            for t in 0..threads {
+                if t >= stride {
+                    inclusive[t] += snapshot[t - stride];
+                }
+            }
+            stride *= 2;
+        }
+        let mut out = vec![0u32; values.len()];
+        for t in 0..threads {
+            let prefix = inclusive[t] - own[t];
+            for k in 0..per_thread {
+                let i = t * per_thread + k;
+                out[i] = prefix + within[i];
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_blocked_scan_matches_a_serial_exclusive_scan() {
+        let mut state: u64 = 7;
+        for (len, per_thread) in [(512usize, 8usize), (2048usize, 32usize)] {
+            let values: Vec<u32> = (0..len)
+                .map(|_| {
+                    state = state
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    ((state >> 33) % 977) as u32 + 1
+                })
+                .collect();
+            let mut running = 0u32;
+            let expected: Vec<u32> = values
+                .iter()
+                .map(|v| {
+                    let at = running;
+                    running += v;
+                    at
+                })
+                .collect();
+            assert_eq!(blocked_exclusive_scan(&values, per_thread), expected);
+        }
     }
 
     #[test]

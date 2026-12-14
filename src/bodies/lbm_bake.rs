@@ -310,24 +310,56 @@ impl LbmGrid {
     }
 
     fn apply_boundaries(&mut self) {
+        let c = self.params.lattice_speed;
         for y in 0..self.height {
             for x in 0..self.width {
                 let cell = self.index(x, y);
+                let west = x == 0;
+                let east = x + 1 == self.width;
+                let south = y == 0;
+                let north = y + 1 == self.height;
+                let f = self.f[cell];
                 match self.boundary[cell] {
                     LbmBoundary::Inflow => {
-                        let f = self.f[cell];
                         let ux = self.inflow_velocity.x;
                         let uy = self.inflow_velocity.y;
-                        let rho = (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6]))
-                            / (1.0 - ux).max(1.0e-3);
-                        self.f[cell] = self.zou_he(cell, rho, ux, uy, [1, 2, 8]);
+                        if west {
+                            let rho = (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6]))
+                                / (1.0 - ux / c).max(1.0e-3);
+                            self.f[cell] = self.zou_he(cell, rho, ux, uy, [1, 2, 8]);
+                        } else if east {
+                            let rho = (f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8]))
+                                / (1.0 + ux / c).max(1.0e-3);
+                            self.f[cell] = self.zou_he(cell, rho, ux, uy, [5, 4, 6]);
+                        } else if south {
+                            let rho = (f[0] + f[1] + f[5] + 2.0 * (f[6] + f[7] + f[8]))
+                                / (1.0 - uy / c).max(1.0e-3);
+                            self.f[cell] = self.zou_he(cell, rho, ux, uy, [2, 3, 4]);
+                        } else if north {
+                            let rho = (f[0] + f[1] + f[5] + 2.0 * (f[2] + f[3] + f[4]))
+                                / (1.0 + uy / c).max(1.0e-3);
+                            self.f[cell] = self.zou_he(cell, rho, ux, uy, [6, 7, 8]);
+                        }
                     }
                     LbmBoundary::Outflow => {
-                        let f = self.f[cell];
                         let rho = self.outflow_depth.max(1.0e-3);
-                        let ux = (f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho - 1.0;
-                        let uy = (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux));
-                        self.f[cell] = self.zou_he(cell, rho, ux, uy, [5, 4, 6]);
+                        if west {
+                            let ux = c * (1.0 - (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6])) / rho);
+                            let uy = (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * (1.0 - ux / (c * c)));
+                            self.f[cell] = self.zou_he(cell, rho, ux, uy, [1, 2, 8]);
+                        } else if east {
+                            let ux = c * ((f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho - 1.0);
+                            let uy = (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux / (c * c)));
+                            self.f[cell] = self.zou_he(cell, rho, ux, uy, [5, 4, 6]);
+                        } else if south {
+                            let uy = c * (1.0 - (f[0] + f[1] + f[5] + 2.0 * (f[6] + f[7] + f[8])) / rho);
+                            let ux = (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * (1.0 - uy / (c * c)));
+                            self.f[cell] = self.zou_he(cell, rho, ux, uy, [2, 3, 4]);
+                        } else if north {
+                            let uy = c * ((f[0] + f[1] + f[5] + 2.0 * (f[2] + f[3] + f[4])) / rho - 1.0);
+                            let ux = (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * (1.0 + uy / (c * c)));
+                            self.f[cell] = self.zou_he(cell, rho, ux, uy, [6, 7, 8]);
+                        }
                     }
                     _ => {}
                 }
@@ -502,6 +534,79 @@ mod tests {
         assert!(
             (v_back - uy).abs() < 1.0e-4,
             "the transverse velocity must survive: {v_back}"
+        );
+    }
+
+    #[test]
+    fn the_outflow_recovers_the_drain_and_carries_the_shear() {
+        let mut grid = LbmGrid::new(8, 8, LbmParams::default());
+        for y in 0..grid.height {
+            let cell = grid.index(grid.width - 1, y);
+            grid.boundary[cell] = LbmBoundary::Outflow;
+        }
+        let h = 0.05f32;
+        grid.outflow_depth = h;
+        let mut f = lbm_equilibrium(h, 0.03, 0.012, &grid.params);
+        f[2] += 0.0008;
+        f[8] -= 0.0006;
+        f[1] += 0.0005;
+        f[3] += 0.0004;
+        f[7] -= 0.0003;
+        f[4] += 0.0007;
+        f[5] -= 0.0005;
+        f[6] += 0.0006;
+        let c = grid.params.lattice_speed;
+        let ux = c * ((f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / h - 1.0);
+        let uy = (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (h * (1.0 + ux / (c * c)));
+        for y in 0..grid.height {
+            let cell = grid.index(grid.width - 1, y);
+            grid.f[cell] = f;
+            grid.depth[cell] = h;
+            grid.velocity[cell] = vec2(0.0, 0.0);
+        }
+        grid.apply_boundaries();
+        let (h_back, u_back, v_back) = lbm_macroscopic(&grid.f[grid.index(7, 4)], c);
+        assert!((h_back - h).abs() < 1.0e-5, "mass: {h_back}");
+        assert!(
+            (u_back - ux).abs() < 1.0e-4,
+            "the post-BC drain must match the prescribed one: {u_back} vs {ux}"
+        );
+        let v_expected = (f[3] - f[7]) / h + uy / 3.0;
+        assert!(
+            (v_back - v_expected).abs() < 1.0e-4,
+            "the post-BC transverse must carry the known shear plus the equilibrium part: {v_back} vs {v_expected}"
+        );
+    }
+
+    #[test]
+    fn the_inflow_drives_its_normal_on_a_south_face() {
+        let mut grid = LbmGrid::new(8, 8, LbmParams::default());
+        for x in 0..grid.width {
+            let cell = grid.index(x, 0);
+            grid.boundary[cell] = LbmBoundary::Inflow;
+        }
+        grid.inflow_velocity = vec2(0.01, 0.05);
+        let h = 0.05f32;
+        let mut f = lbm_equilibrium(h, 0.01, 0.05, &grid.params);
+        f[6] += 0.0006;
+        f[7] -= 0.0004;
+        f[1] += 0.0003;
+        for x in 0..grid.width {
+            let cell = grid.index(x, 0);
+            grid.f[cell] = f;
+            grid.depth[cell] = h;
+        }
+        grid.apply_boundaries();
+        let (h_back, _, v_back) = lbm_macroscopic(&grid.f[grid.index(4, 0)], grid.params.lattice_speed);
+        let rho_expected =
+            (f[0] + f[1] + f[5] + 2.0 * (f[6] + f[7] + f[8])) / (1.0 - grid.inflow_velocity.y);
+        assert!(
+            (h_back - rho_expected).abs() < 1.0e-5,
+            "the inflow depth must come from the known populations: {h_back} vs {rho_expected}"
+        );
+        assert!(
+            (v_back - 0.05).abs() < 1.0e-5,
+            "the south face must drive its normal velocity: {v_back}"
         );
     }
 
@@ -738,5 +843,18 @@ mod tests {
         assert!(source.contains("0u, 5u, 4u, 3u, 2u, 1u, 8u, 7u, 6u"));
         assert!(source.contains("0u, 1u, 8u, 7u, 6u, 5u, 4u, 3u, 2u"));
         assert!(source.contains("1.0 - 5.0 / 6.0 * lbm_sim.gravity * h * inv_e2 - 2.0 / 3.0 * inv_e2 * uu"));
+        assert!(!source.contains("cell >= lbm_cells()"));
+        assert!(source.contains("gid.x >= lbm_sim.width || gid.y >= lbm_sim.height"));
+        assert!(source.contains("let north = y + 1u == lbm_sim.height;"));
+        for face in [
+            "array<u32, 3>(1u, 2u, 8u)",
+            "array<u32, 3>(5u, 4u, 6u)",
+            "array<u32, 3>(2u, 3u, 4u)",
+            "array<u32, 3>(6u, 7u, 8u)",
+        ] {
+            assert!(source.contains(face), "{face} missing");
+        }
+        assert!(source.contains("ux / (c * c)"));
+        assert!(source.contains("uy / (c * c)"));
     }
 }

@@ -12,7 +12,7 @@ struct WaterPrePass {
     fbm_gain: f32,
     texel: f32,
     near: f32,
-    pad1: f32,
+    far: f32,
 }
 
 @group(0) @binding(0)
@@ -28,7 +28,7 @@ var wp_flow: texture_2d<f32>;
 var wp_particles: texture_2d<f32>;
 
 @group(0) @binding(4)
-var wp_displacement_out: texture_storage_2d<rg16float, write>;
+var wp_displacement_out: texture_storage_2d<rg32float, write>;
 
 @group(0) @binding(5)
 var wp_displacement: texture_2d<f32>;
@@ -94,7 +94,7 @@ fn water_prepass_displace(@builtin(global_invocation_id) gid: vec3<u32>) {
         textureStore(wp_displacement_out, cell, vec4<f32>(0.0, 0.0, 0.0, 0.0));
         return;
     }
-    let d = wp.near / ndc_depth;
+    let d = wp.near * wp.far / (wp.far - ndc_depth * (wp.far - wp.near));
     let ndc = (vec2<f32>(vec2<u32>(gid.x, gid.y)) + vec2<f32>(0.5, 0.5)) / vec2<f32>(wp.size) * 2.0 - vec2<f32>(1.0, 1.0);
     let world = wp.cam_pos.xyz
         + wp.cam_fwd.xyz * d
@@ -113,13 +113,20 @@ fn water_prepass_normal(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let cell = vec2<i32>(vec2<u32>(gid.x, gid.y));
     let dims = vec2<i32>(vec2<u32>(wp.size.x, wp.size.y));
-    let dh = wp.texel;
+    let ndc_depth = textureLoad(wp_depth, cell, 0).x;
+    if (ndc_depth <= 0.0) {
+        textureStore(wp_normal_out, cell, vec4<f32>(0.0, 1.0, 0.0, 0.0));
+        return;
+    }
+    let d = wp.near * wp.far / (wp.far - ndc_depth * (wp.far - wp.near));
+    let dx = 2.0 * wp.wide_tan * wp.aspect * d / f32(wp.size.x);
+    let dy = 2.0 * wp.wide_tan * d / f32(wp.size.y);
     let west = textureLoad(wp_displacement, vec2<i32>(max(cell.x - 1, 0), cell.y), 0).x;
     let east = textureLoad(wp_displacement, vec2<i32>(min(cell.x + 1, dims.x - 1), cell.y), 0).x;
     let south = textureLoad(wp_displacement, vec2<i32>(cell.x, max(cell.y - 1, 0)), 0).x;
     let north = textureLoad(wp_displacement, vec2<i32>(cell.x, min(cell.y + 1, dims.y - 1)), 0).x;
-    let gx = (east - west) / (2.0 * dh);
-    let gz = (north - south) / (2.0 * dh);
+    let gx = (east - west) / (2.0 * dx);
+    let gz = (north - south) / (2.0 * dy);
     let normal = normalize(vec3(-gx, 1.0, -gz));
     textureStore(wp_normal_out, cell, vec4<f32>(normal, 0.0));
 }

@@ -164,9 +164,9 @@ impl SeaState {
         }
         let swell = self.fft_swell.as_ref()?;
         let (swell_gain, chop_gain) = self.effective_fft_strengths();
-        let mut height = swell.height_at(x, z, time) * swell_gain;
+        let mut height = swell.height_at(x, z, time, swell_gain);
         if let Some(chop) = self.fft_chop.as_ref() {
-            height += chop.height_at(x, z, time) * chop_gain;
+            height += chop.height_at(x, z, time, chop_gain);
         }
         Some(height)
     }

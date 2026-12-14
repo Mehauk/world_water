@@ -25,7 +25,7 @@ var ht_exemplar: texture_2d_array<f32>;
 var ht_out: texture_storage_2d<r32float, write>;
 
 @group(0) @binding(4)
-var ht_out_slope: texture_storage_2d<rg16float, write>;
+var ht_out_slope: texture_storage_2d<rg32float, write>;
 
 struct HexTriangle {
     c0: vec2<i32>,

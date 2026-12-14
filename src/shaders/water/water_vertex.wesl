@@ -72,12 +72,13 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     let swell_rest = out.world_position.xz;
     let ground_rest = terrain_height_at(swell_rest);
     let flood_rest = flood_depth_at(swell_rest);
+    let ocean_body = water.ocean_body > 0.5;
     var open_coast = false;
     @if(WATER_COAST) {
-        open_coast = terrain_spill_at(swell_rest) <= water.water_height + coast.swash_reach;
+        open_coast = ocean_body && terrain_spill_at(swell_rest) <= water.water_height + coast.swash_reach;
     }
     var base_surface = water.water_height;
-    if (!open_coast) {
+    if (ocean_body && !open_coast) {
         let flood_surface = flood_surface_y(ground_rest, flood_rest);
         base_surface = select(flood_surface, min(flood_surface, water.water_height), flood_rest <= 0.0);
     }
@@ -86,9 +87,9 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     var wave_normal = vec3<f32>(0.0, 1.0, 0.0);
     @if(WATER_FFT) {
         let fft_dist = length(swell_rest - view.world_position.xz);
-        disp = fft_vertex_displacement(swell_rest, water.time, fft_dist);
+        disp = fft_vertex_displacement(swell_rest, water.time, fft_dist, water.swell_edge_length);
         @if(VERTEX_NORMALS && !SKINNED) {
-            wave_normal = fft_vertex_normal(swell_rest, water.time, fft_dist);
+            wave_normal = fft_vertex_normal(swell_rest, water.time, fft_dist, water.swell_edge_length);
         }
     }
     @if(!WATER_FFT) {
@@ -111,10 +112,14 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         vert_damp = coast_vert_damp(min(rest_depth, disp_depth));
     }
     disp = vec3<f32>(disp.x, disp.y * vert_damp, disp.z);
-    var wet: f32 = flood_fade(flood_rest);
+    var wet_depth = flood_rest;
     @if(WATER_COAST) {
-        wet = flood_fade(max(flood_rest, water.water_height - ground_rest));
+        wet_depth = max(wet_depth, water.water_height - ground_rest);
     }
+    if (!ocean_body) {
+        wet_depth = max(wet_depth, water.water_height - ground_rest);
+    }
+    var wet: f32 = flood_fade(wet_depth);
     var surface_y = base_surface + disp.y;
     var lap_slope = vec2<f32>(0.0);
     @if(WATER_COAST) {
@@ -125,7 +130,9 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         }
     }
     @if(!WATER_COAST) {
-        surface_y = max(surface_y, flood_surface_y(ground_disp, flood_disp));
+        if (ocean_body) {
+            surface_y = max(surface_y, flood_surface_y(ground_disp, flood_disp));
+        }
     }
     out.world_position = vec4<f32>(
         out.world_position.x + disp.x * wet,

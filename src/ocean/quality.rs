@@ -5,7 +5,7 @@ pub enum WaterQuality {
     Pc,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(bevy::prelude::Resource, Clone, Copy, Debug, PartialEq)]
 pub struct WaterQualityConfig {
     pub swe_resolution: usize,
     pub swe_substeps: u32,
@@ -19,6 +19,12 @@ pub struct WaterQualityConfig {
     pub volumetric_underwater: bool,
     pub ocean_subd_max_level: u32,
     pub vt_pool_px: usize,
+}
+
+impl Default for WaterQualityConfig {
+    fn default() -> Self {
+        Self::tier(WaterQuality::Console)
+    }
 }
 
 impl WaterQualityConfig {
@@ -163,6 +169,14 @@ pub fn swe_step_budget(config: &WaterQualityConfig) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_config_is_the_console_tier() {
+        assert_eq!(
+            WaterQualityConfig::default(),
+            WaterQualityConfig::tier(WaterQuality::Console)
+        );
+    }
 
     #[test]
     fn the_tiers_scale_monotonically() {

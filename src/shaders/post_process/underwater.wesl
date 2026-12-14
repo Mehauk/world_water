@@ -44,7 +44,8 @@ fn surface_height(p: vec2<f32>, time: f32) -> f32 {
 
 fn surface_crossing(origin: vec3<f32>, ray: vec3<f32>, surface_at_origin: f32) -> f32 {
     if (settings.fft_on > 0.5) {
-        let denom = ray.y - dot(settings.fft_swell_slope, ray.xz);
+        let slope = clamp(settings.fft_swell_slope, vec2<f32>(-SLOPE_CLAMP), vec2<f32>(SLOPE_CLAMP));
+        let denom = ray.y - dot(slope, ray.xz);
         if (abs(denom) < 1.0e-6) {
             return NO_CROSSING;
         }

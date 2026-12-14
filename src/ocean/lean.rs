@@ -186,6 +186,10 @@ mod tests {
         assert!(shader.contains("sxx + rbx * rbx"));
         assert!(shader.contains("rot * (world - lean_center(corner)) + off"));
         assert!(shader.contains("atan2(flow.y, flow.x) * ls.flow_gain"));
+        assert!(shader.contains("lean_flow_texel(centre)"));
+        assert!(shader.contains("lean_mean_bilinear(texels)"));
+        assert!(shader.contains("lean_moments_bilinear(texels)"));
+        assert!(shader.contains("wrapped * (dims / ls.atlas_size)"));
     }
 
     #[test]

@@ -12,7 +12,7 @@ const BEAUFORT_LOWER: [f32; 13] = [
     0.0, 0.3, 1.6, 3.4, 5.5, 8.0, 10.8, 13.9, 17.2, 20.8, 24.5, 28.5, 32.6,
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(bevy::prelude::Resource, Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceForcing {
     pub wind_speed: f32,
     pub wind_direction: Vec2,

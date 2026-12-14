@@ -247,10 +247,10 @@ fn lbm_source(region: u32, cell: u32, a: u32) -> i32 {
 
 @compute @workgroup_size(8, 8)
 fn lbm_feq(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let cell = lbm_cell(gid.x, gid.y);
-    if (cell >= lbm_cells()) {
+    if (gid.x >= lbm_sim.width || gid.y >= lbm_sim.height) {
         return;
     }
+    let cell = lbm_cell(gid.x, gid.y);
     if (lbm_is_solid(cell) || lbm_depth[cell] <= 0.0) {
         lbm_zero(LBM_REGION_EQ, cell);
         return;
@@ -264,10 +264,10 @@ fn lbm_feq(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(8, 8)
 fn lbm_stream(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let cell = lbm_cell(gid.x, gid.y);
-    if (cell >= lbm_cells()) {
+    if (gid.x >= lbm_sim.width || gid.y >= lbm_sim.height) {
         return;
     }
+    let cell = lbm_cell(gid.x, gid.y);
     let read = lbm_read_region();
     let write = lbm_write_region();
     if (lbm_is_solid(cell) || lbm_is_dry(cell)) {
@@ -293,56 +293,93 @@ fn lbm_stream(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
-@compute @workgroup_size(8, 8)
-fn lbm_boundaries(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let cell = lbm_cell(gid.x, gid.y);
-    if (cell >= lbm_cells()) {
-        return;
-    }
-    let write = lbm_write_region();
-    let kind = lbm_boundary[cell];
-    var ux = 0.0;
-    var uy = 0.0;
-    var rho = 0.0;
-    var unknowns: array<u32, 3>;
-    if (kind == LBM_BOUNDARY_INFLOW) {
-        var f: array<f32, 9>;
-        for (var a: u32 = 0u; a < 9u; a = a + 1u) {
-            f[a] = lbm_get(write, cell, a);
-        }
-        ux = lbm_sim.inflow_x;
-        uy = lbm_sim.inflow_y;
-        rho = (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6])) / max(1.0 - ux, 1.0e-3);
-        unknowns = array<u32, 3>(1u, 2u, 8u);
-    } else if (kind == LBM_BOUNDARY_OUTFLOW) {
-        var f: array<f32, 9>;
-        for (var a: u32 = 0u; a < 9u; a = a + 1u) {
-            f[a] = lbm_get(write, cell, a);
-        }
-        rho = max(lbm_sim.outflow_depth, 1.0e-3);
-        ux = (f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho - 1.0;
-        uy = (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux));
-        unknowns = array<u32, 3>(5u, 4u, 6u);
-    } else {
-        return;
-    }
+fn lbm_zou_he(
+    region: u32,
+    cell: u32,
+    rho: f32,
+    ux: f32,
+    uy: f32,
+    unknowns: array<u32, 3>,
+) {
     let eq = lbm_equilibrium(rho, ux, uy);
     for (var i: u32 = 0u; i < 3u; i = i + 1u) {
         let a = unknowns[i];
         let opposite = LBM_OPP[a];
-        let value = lbm_get(write, cell, opposite)
-            + eq[a]
-            - eq[opposite];
-        lbm_set(write, cell, a, value);
+        let value = lbm_get(region, cell, opposite) + eq[a] - eq[opposite];
+        lbm_set(region, cell, a, value);
+    }
+}
+
+@compute @workgroup_size(8, 8)
+fn lbm_boundaries(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= lbm_sim.width || gid.y >= lbm_sim.height) {
+        return;
+    }
+    let x = gid.x;
+    let y = gid.y;
+    let cell = lbm_cell(x, y);
+    let kind = lbm_boundary[cell];
+    if (kind != LBM_BOUNDARY_INFLOW && kind != LBM_BOUNDARY_OUTFLOW) {
+        return;
+    }
+    let write = lbm_write_region();
+    var f: array<f32, 9>;
+    for (var a: u32 = 0u; a < 9u; a = a + 1u) {
+        f[a] = lbm_get(write, cell, a);
+    }
+    let c = lbm_sim.lattice_speed;
+    let west = x == 0u;
+    let east = x + 1u == lbm_sim.width;
+    let south = y == 0u;
+    let north = y + 1u == lbm_sim.height;
+    if (kind == LBM_BOUNDARY_INFLOW) {
+        let ux = lbm_sim.inflow_x;
+        let uy = lbm_sim.inflow_y;
+        if (west) {
+            let rho =
+                (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6])) / max(1.0 - ux / c, 1.0e-3);
+            lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(1u, 2u, 8u));
+        } else if (east) {
+            let rho =
+                (f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / max(1.0 + ux / c, 1.0e-3);
+            lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(5u, 4u, 6u));
+        } else if (south) {
+            let rho =
+                (f[0] + f[1] + f[5] + 2.0 * (f[6] + f[7] + f[8])) / max(1.0 - uy / c, 1.0e-3);
+            lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(2u, 3u, 4u));
+        } else if (north) {
+            let rho =
+                (f[0] + f[1] + f[5] + 2.0 * (f[2] + f[3] + f[4])) / max(1.0 + uy / c, 1.0e-3);
+            lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(6u, 7u, 8u));
+        }
+    } else {
+        let rho = max(lbm_sim.outflow_depth, 1.0e-3);
+        if (west) {
+            let ux = c * (1.0 - (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6])) / rho);
+            let uy = (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * (1.0 - ux / (c * c)));
+            lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(1u, 2u, 8u));
+        } else if (east) {
+            let ux = c * ((f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho - 1.0);
+            let uy = (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux / (c * c)));
+            lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(5u, 4u, 6u));
+        } else if (south) {
+            let uy = c * (1.0 - (f[0] + f[1] + f[5] + 2.0 * (f[6] + f[7] + f[8])) / rho);
+            let ux = (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * (1.0 - uy / (c * c)));
+            lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(2u, 3u, 4u));
+        } else if (north) {
+            let uy = c * ((f[0] + f[1] + f[5] + 2.0 * (f[2] + f[3] + f[4])) / rho - 1.0);
+            let ux = (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * (1.0 + uy / (c * c)));
+            lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(6u, 7u, 8u));
+        }
     }
 }
 
 @compute @workgroup_size(8, 8)
 fn lbm_macro(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let cell = lbm_cell(gid.x, gid.y);
-    if (cell >= lbm_cells()) {
+    if (gid.x >= lbm_sim.width || gid.y >= lbm_sim.height) {
         return;
     }
+    let cell = lbm_cell(gid.x, gid.y);
     let write = lbm_write_region();
     if (lbm_is_solid(cell)) {
         lbm_depth[cell] = 0.0;

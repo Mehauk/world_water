@@ -8,7 +8,6 @@ pub const VT_TILE_STRIDE: u32 = VT_TILE_INNER + 2 * VT_TILE_BORDER;
 pub const VT_POOL_MIN: u32 = 1024;
 pub const VT_POOL_MAX: u32 = 8192;
 pub const VT_MAX_GRID: usize = 64;
-pub const VT_VAT_ROWS: u32 = 1;
 pub const VT_LOD0_METRES_PER_PIXEL: f32 = 1.0;
 pub const VT_LOD1_METRES_PER_PIXEL: f32 = 4.0;
 
@@ -17,8 +16,7 @@ pub fn vt_pool_size_is_valid(pool_size: u32) -> bool {
 }
 
 pub fn vt_tiles_per_row(pool_size: u32) -> u32 {
-    let usable = pool_size.saturating_sub(VT_VAT_ROWS) / VT_TILE_STRIDE;
-    usable.min(VT_MAX_GRID as u32)
+    (pool_size / VT_TILE_STRIDE).min(VT_MAX_GRID as u32)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -41,7 +39,6 @@ impl TileAddr {
 pub struct VatLayout {
     pub pool_size: u32,
     pub tiles_per_row: u32,
-    pub vat_row: u32,
 }
 
 impl VatLayout {
@@ -49,23 +46,11 @@ impl VatLayout {
         Self {
             pool_size,
             tiles_per_row: vt_tiles_per_row(pool_size),
-            vat_row: pool_size.saturating_sub(VT_VAT_ROWS),
         }
     }
 
     pub fn fits(&self, tile: TileAddr) -> bool {
         (tile.x as u32) < self.tiles_per_row && (tile.y as u32) < self.tiles_per_row
-    }
-
-    pub fn vat_texel(&self, tile: TileAddr) -> UVec2 {
-        UVec2::new(
-            tile.y as u32 * self.tiles_per_row + tile.x as u32,
-            self.vat_row,
-        )
-    }
-
-    pub fn vat_capacity(&self) -> u32 {
-        self.pool_size * VT_VAT_ROWS
     }
 
     pub fn tile_grid_texels(&self) -> u32 {
@@ -177,11 +162,11 @@ pub fn vt_tile_uv(world: Vec2, lod: u8) -> Vec2 {
     scaled - scaled.floor()
 }
 
-pub fn vt_bilinear_taps(uv: Vec2) -> (UVec2, Vec2) {
+pub fn vt_bilinear_taps(uv: Vec2) -> (IVec2, Vec2) {
     let inner = VT_TILE_INNER as f32;
-    let f = (uv * inner).clamp(Vec2::splat(0.5), Vec2::splat(inner - 1.5));
+    let f = (uv * inner - 0.5).clamp(Vec2::splat(-0.5), Vec2::splat(inner - 0.5));
     let lower = f.floor();
-    (UVec2::new(lower.x as u32, lower.y as u32), f - lower)
+    (IVec2::new(lower.x as i32, lower.y as i32), f - lower)
 }
 
 pub fn vt_nearest_texel(uv: Vec2) -> UVec2 {
@@ -190,31 +175,6 @@ pub fn vt_nearest_texel(uv: Vec2) -> UVec2 {
         .floor()
         .clamp(Vec2::ZERO, Vec2::splat(inner - 1.0));
     UVec2::new(index.x as u32, index.y as u32)
-}
-
-pub fn vt_dry_count(values: [f32; 4]) -> u32 {
-    values.iter().filter(|&&value| value <= 0.0).count() as u32
-}
-
-pub fn vt_bilinear_live(values: [f32; 4], blend: Vec2) -> f32 {
-    let weights = [
-        (1.0 - blend.x) * (1.0 - blend.y),
-        blend.x * (1.0 - blend.y),
-        (1.0 - blend.x) * blend.y,
-        blend.x * blend.y,
-    ];
-    let mut total = 0.0;
-    let mut sum = 0.0;
-    for index in 0..4 {
-        if values[index] > 0.0 {
-            total += weights[index];
-            sum += weights[index] * values[index];
-        }
-    }
-    if total <= 0.0 {
-        return 0.0;
-    }
-    sum / total
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -424,18 +384,22 @@ impl SecondaryPageTable {
     }
 
     pub fn blend_weight(&self, world: IVec2) -> f32 {
+        if !self.is_runtime(world) {
+            return 0.0;
+        }
         let band = self.blend_band.max(1) as i32;
-        let mut runtime = 0;
-        let mut total = 0;
-        for dy in -band..=band {
-            for dx in -band..=band {
-                total += 1;
-                if self.is_runtime(world + IVec2::new(dx, dy)) {
-                    runtime += 1;
-                }
+        let mut distance = band + 1;
+        for radius in 1..=band {
+            let ring_clear = (-radius..=radius).all(|dy| {
+                (-radius..=radius).all(|dx| self.is_runtime(world + IVec2::new(dx, dy)))
+            });
+            if !ring_clear {
+                distance = radius;
+                break;
             }
         }
-        runtime as f32 / total as f32
+        let t = (distance as f32 / (band as f32 + 1.0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
     }
 }
 
@@ -450,19 +414,15 @@ mod tests {
         assert_eq!(vt_tiles_per_row(4096), 31);
         assert_eq!(vt_tiles_per_row(2048), 15);
         assert_eq!(vt_tiles_per_row(1024), 7);
-        assert_eq!(63 * VT_TILE_STRIDE + VT_VAT_ROWS, 8191);
-        assert!(vt_tiles_per_row(8192) as u32 * VT_TILE_STRIDE + VT_VAT_ROWS <= 8192);
+        assert!(vt_tiles_per_row(8192) as u32 * VT_TILE_STRIDE <= 8192);
     }
 
     #[test]
-    fn vat_layout_places_table_below_tile_grid() {
+    fn vat_layout_bounds_the_tile_grid() {
         let layout = VatLayout::new(8192);
-        assert_eq!(layout.vat_row, 8191);
         assert!(layout.fits(TileAddr::new(62, 62)));
         assert!(!layout.fits(TileAddr::new(63, 0)));
-        let texel = layout.vat_texel(TileAddr::new(3, 5));
-        assert_eq!(texel, UVec2::new(5 * 63 + 3, 8191));
-        assert!(layout.tile_grid_texels() <= layout.vat_capacity());
+        assert_eq!(layout.tile_grid_texels(), 63 * 63);
     }
 
     #[test]
@@ -560,21 +520,24 @@ mod tests {
     }
 
     #[test]
-    fn bilinear_taps_inset_by_half_a_texel() {
+    fn bilinear_taps_use_texel_centres_and_reach_the_border() {
         let (lower, blend) = vt_bilinear_taps(Vec2::ZERO);
-        assert_eq!(lower, UVec2::new(0, 0));
+        assert_eq!(lower, IVec2::new(-1, -1));
         assert_eq!(blend, Vec2::splat(0.5));
         let (lower, blend) = vt_bilinear_taps(Vec2::splat(1.0));
-        assert_eq!(lower, UVec2::new(VT_TILE_INNER - 2, VT_TILE_INNER - 2));
+        assert_eq!(lower, IVec2::new(127, 127));
         assert_eq!(blend, Vec2::splat(0.5));
         let (lower, blend) = vt_bilinear_taps(Vec2::splat(0.5));
-        assert_eq!(lower, UVec2::new(64, 64));
+        assert_eq!(lower, IVec2::new(63, 63));
+        assert_eq!(blend, Vec2::splat(0.5));
+        let (lower, blend) = vt_bilinear_taps(Vec2::new(0.5 / 128.0, 1.5 / 128.0));
+        assert_eq!(lower, IVec2::new(0, 1));
         assert_eq!(blend, Vec2::ZERO);
         for i in 0..=64 {
             let (lower, _) = vt_bilinear_taps(Vec2::splat(i as f32 / 64.0));
             assert!(
-                lower.x + 1 < VT_TILE_INNER,
-                "upper tap stays inside the inner region"
+                lower.x >= -1 && lower.x + 1 <= VT_TILE_INNER as i32,
+                "taps stay within the bordered tile"
             );
         }
     }
@@ -693,25 +656,23 @@ mod tests {
     }
 
     #[test]
-    fn dry_count_counts_only_non_positive_taps() {
-        assert_eq!(vt_dry_count([1.0, 2.0, 3.0, 4.0]), 0);
-        assert_eq!(vt_dry_count([1.0, 0.0, -1.0, 2.0]), 2);
-        assert_eq!(vt_dry_count([0.0, 0.0, 0.0, 0.0]), 4);
-    }
-
-    #[test]
-    fn live_bilinear_renormalizes_around_dry_taps() {
-        let all_live = vt_bilinear_live([1.0, 3.0, 3.0, 5.0], Vec2::splat(0.5));
-        assert!((all_live - 3.0).abs() < 1e-5);
-        let one_dry = vt_bilinear_live([1.0, 3.0, 3.0, 0.0], Vec2::splat(0.5));
-        assert!((one_dry - 7.0 / 3.0).abs() < 1e-5);
-        assert_eq!(vt_bilinear_live([0.0, 0.0, 0.0, 0.0], Vec2::splat(0.5)), 0.0);
-    }
-
-    #[test]
-    fn the_shader_clip_counts_four_dry_taps() {
+    fn the_shader_reads_dryness_from_the_distance_pool() {
         let source = include_str!("../shaders/water/vt.wesl");
-        assert!(source.contains("vt_dry_count(taps.values) == 4u"));
+        let body = source
+            .split("fn vt_vertex_dry")
+            .nth(1)
+            .expect("dry test present")
+            .split("\nfn ")
+            .next()
+            .expect("dry test body");
+        assert!(
+            body.contains("vt_sample_distance"),
+            "dryness is the signed distance sign, not a height threshold"
+        );
+        assert!(
+            !source.contains("vt_dry_count"),
+            "height <= 0 is a surface level, not dryness"
+        );
     }
 
     #[test]
