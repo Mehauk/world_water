@@ -30,7 +30,7 @@ const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
 const WATER_CONE_RIM_GAIN: f32 = 1.6;
 const WATER_CONE_RIM_WIDTH: f32 = 0.06;
-const WATER_SKY_GAIN: f32 = 2.0;
+const WATER_SKY_GAIN: f32 = 1.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 
 @fragment
