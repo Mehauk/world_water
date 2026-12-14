@@ -30,6 +30,7 @@ const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
 const WATER_CONE_RIM_GAIN: f32 = 1.0;
 const WATER_CONE_RIM_WIDTH: f32 = 0.1;
+const WATER_CONE_FACET: f32 = 0.35;
 const WATER_SKY_GAIN: f32 = 1.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 
@@ -137,6 +138,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     var tir: f32 = 0.0;
     var cone_rim: f32 = 0.0;
+    var cone_shimmer: f32 = 0.0;
     if (!front) {
         let ndv = max(dot(swell_normal, pbr_input.V), 0.0);
         let eta = pbr_input.material.ior;
@@ -149,6 +151,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         } else {
             tir = 1.0;
         }
+        let facet_ndv = max(dot(tilt_normal(swell_normal, facing_slope * WATER_CONE_FACET), pbr_input.V), 0.0);
+        let facet_k = 1.0 - eta * eta * (1.0 - facet_ndv * facet_ndv);
+        let facet_tir = select(1.0, water_internal_fresnel(facet_ndv, sqrt(max(facet_k, 0.0))), facet_k > 0.0);
+        cone_shimmer = facet_tir - tir;
     }
     pbr_input.material.thickness = select(mix(0.25, 0.05, tir) * edge_fade, min(ctx.depth * 0.25, 0.35) * edge_fade, front);
 
@@ -232,7 +238,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         let net = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);
         let haze_column = water.optics.max_depth;
         let mirror = underwater_reflection(pbr_input.V, pbr_input.N, haze_column, water.optics) * (1.0 + net);
-        let through = mix(window, mirror, tir) + water.optics.sky_horizon * cone_rim * WATER_CONE_RIM_GAIN;
+        let facet_cone = clamp(tir + cone_shimmer, 0.0, 1.0);
+        let through = mix(window, mirror, facet_cone) + water.optics.sky_horizon * cone_rim * WATER_CONE_RIM_GAIN;
         out.color = vec4<f32>(mix(out.color.rgb, through, edge_fade), edge_fade);
     }
 
