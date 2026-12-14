@@ -135,6 +135,9 @@ fn projected_caustics(hit: vec3<f32>, time: f32, extinction: vec3<f32>) -> vec3<
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let above = textureSampleLevel(screen_texture, screen_sampler, in.uv, 0.0);
+    if (settings.enabled == 0u) {
+        return above;
+    }
     let origin = view.world_position;
     let lens = near_plane_world(in.uv);
     let ray = normalize(lens - origin);

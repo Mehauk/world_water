@@ -148,14 +148,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     ctx.blend = 0.0;
     ctx.tint = 0.0;
     ctx.foam = 0.0;
+    var dye_veil: vec3<f32> = vec3<f32>(1.0);
+    var caustic_veil: f32 = 0.0;
     @if(WATER_DYE || WATER_CAUSTICS) {
         ctx.blend = depth_blend(ctx.depth);
     }
     @if(WATER_DYE) {
         if (front) {
             ctx.tint = depth_tint(ctx.blend);
-            let dyed = transmitted_tint(ctx.blend, ctx.tint);
-            pbr_input.material.base_color = vec4<f32>(mix(vec3<f32>(1.0), dyed, edge_fade), pbr_input.material.base_color.a);
+            dye_veil = mix(vec3<f32>(1.0), transmitted_tint(ctx.blend, ctx.tint), edge_fade);
         }
     }
     pbr_input.material.reflectance = pbr_input.material.reflectance * edge_fade;
@@ -204,12 +205,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     @if(WATER_CAUSTICS) {
         if (front) {
-            let caustic = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);
-            pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * (1.0 + caustic), pbr_input.material.base_color.a);
+            caustic_veil = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);
         }
     }
 
     out.color = apply_pbr_lighting(pbr_input);
+
+    if (front) {
+        out.color = vec4<f32>(out.color.rgb * dye_veil * (1.0 + caustic_veil), out.color.a);
+    }
 
     if (!front) {
         let extinction = water.optics.scattering + water.optics.absorption;

@@ -279,9 +279,9 @@ impl Default for WaterDye {
         Self {
             shallow: Vec3::new(0.36, 0.83, 0.77),
             deep: Vec3::new(0.03, 0.26, 0.38),
-            beers_law: 1.4,
-            depth_offset: -0.75,
-            tint_exponent: 2.0,
+            beers_law: 0.35,
+            depth_offset: -0.25,
+            tint_exponent: 1.5,
             pad0: 0.0,
         }
     }
@@ -763,7 +763,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::BodyDye,
-        default: "    @if(WATER_DYE || WATER_CAUSTICS) {\n        ctx.blend = depth_blend(ctx.depth);\n    }\n    @if(WATER_DYE) {\n        if (front) {\n            ctx.tint = depth_tint(ctx.blend);\n            let dyed = transmitted_tint(ctx.blend, ctx.tint);\n            pbr_input.material.base_color = vec4<f32>(mix(vec3<f32>(1.0), dyed, edge_fade), pbr_input.material.base_color.a);\n        }\n    }\n",
+        default: "    @if(WATER_DYE || WATER_CAUSTICS) {\n        ctx.blend = depth_blend(ctx.depth);\n    }\n    @if(WATER_DYE) {\n        if (front) {\n            ctx.tint = depth_tint(ctx.blend);\n            dye_veil = mix(vec3<f32>(1.0), transmitted_tint(ctx.blend, ctx.tint), edge_fade);\n        }\n    }\n",
         locator: None,
     },
     ShaderSlot {
@@ -783,7 +783,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::Caustics,
-        default: "    @if(WATER_CAUSTICS) {\n        if (front) {\n            let caustic = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);\n            pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * (1.0 + caustic), pbr_input.material.base_color.a);\n        }\n    }\n",
+        default: "    @if(WATER_CAUSTICS) {\n        if (front) {\n            caustic_veil = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);\n        }\n    }\n",
         locator: None,
     },
     ShaderSlot {
