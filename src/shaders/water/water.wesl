@@ -28,7 +28,8 @@ import package::shaders::water::wake::wake_effects;
 const WATER_VIEW_FADE_RANGE: f32 = 60.0;
 const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
-const WATER_CONE_RIM_GAIN: f32 = 0.6;
+const WATER_CONE_RIM_GAIN: f32 = 1.6;
+const WATER_CONE_RIM_WIDTH: f32 = 0.06;
 const WATER_SKY_GAIN: f32 = 2.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 
@@ -134,10 +135,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         body_distance = volume_sample_world(body_volume, body_sdf, ctx.p);
     }
     var tir: f32 = 0.0;
+    var cone_rim: f32 = 0.0;
     if (!front) {
         let ndv = max(dot(pbr_input.N, pbr_input.V), 0.0);
         let eta = pbr_input.material.ior;
         let k = 1.0 - eta * eta * (1.0 - ndv * ndv);
+        let near_critical = exp(-max(k, 0.0) / WATER_CONE_RIM_WIDTH);
+        cone_rim = 4.0 * near_critical * (1.0 - near_critical);
         if (k > 0.0) {
             tir = water_internal_fresnel(ndv, sqrt(k));
             pbr_input.material.ior = 1.0 / eta;
@@ -227,7 +231,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         let net = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);
         let haze_column = water.optics.max_depth;
         let mirror = underwater_reflection(pbr_input.V, pbr_input.N, haze_column, water.optics) * (1.0 + net);
-        let cone_rim = 4.0 * tir * (1.0 - tir);
         let through = mix(window, mirror, tir) + water.optics.sky_horizon * cone_rim * WATER_CONE_RIM_GAIN;
         out.color = vec4<f32>(mix(out.color.rgb, through, edge_fade), edge_fade);
     }
