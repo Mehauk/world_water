@@ -46,6 +46,10 @@ const CAUSTIC_SPEED: f32 = 0.6;
 const CAUSTIC_SHARPNESS: f32 = 3.0;
 const CAUSTIC_GAIN: f32 = 0.7;
 const CAUSTIC_DISPERSION: f32 = 0.02;
+const SHAFT_SCALE: f32 = 0.05;
+const SHAFT_STRETCH: f32 = 0.3;
+const SHAFT_PATTERN_MEAN: f32 = 0.28;
+const SHAFT_CONTRAST: f32 = 2.0;
 
 fn surface_height(p: vec2<f32>, time: f32) -> f32 {
     let legacy = swell_height(settings.swells, p, time, 0.0);
@@ -132,6 +136,21 @@ fn projected_caustics(hit: vec3<f32>, time: f32, extinction: vec3<f32>) -> vec3<
     return pattern * exp(-extinction * below) * CAUSTIC_GAIN;
 }
 
+fn shaft_side(axis: vec3<f32>) -> vec3<f32> {
+    if (abs(axis.z) > 0.9) {
+        return vec3<f32>(1.0, 0.0, 0.0);
+    }
+    return normalize(cross(axis, vec3<f32>(0.0, 0.0, 1.0)));
+}
+
+fn light_shafts(mid: vec3<f32>, sun: vec3<f32>, time: f32) -> f32 {
+    let axis = normalize(sun);
+    let along = dot(mid, axis);
+    let lateral = mid - axis * along;
+    let sample = vec2<f32>(dot(lateral, shaft_side(axis)), along * SHAFT_STRETCH) * SHAFT_SCALE;
+    return (scrolling_fbm_2d(sample, time) - SHAFT_PATTERN_MEAN) * SHAFT_CONTRAST;
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let above = textureSampleLevel(screen_texture, screen_sampler, in.uv, 0.0);
@@ -181,7 +200,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let downwelling = exp(-extinction * scatter_depth);
     let shaft_dot = pow(max(dot(-wet_ray, settings.optics.sun_direction), 0.0), max(settings.shaft_anisotropy, 1.0));
     let shaft_depth = max(settings.water_height - origin.y, 0.0);
-    let shafts = shaft_dot * exp(-shaft_depth / max(settings.shaft_range, 0.1)) * settings.shaft_gain;
+    let shaft_mid = origin + wet_ray * min(span, max(settings.shaft_range, 0.1));
+    let shaft_path = smoothstep(0.0, max(settings.shaft_range, 0.1), span);
+    let shafts = shaft_dot * exp(-shaft_depth / max(settings.shaft_range, 0.1)) * shaft_path * settings.shaft_gain * light_shafts(shaft_mid, settings.optics.sun_direction, settings.time);
     let in_scatter = beer_lambert_in_scatter(
         settings.optics.scattering,
         settings.optics.absorption,

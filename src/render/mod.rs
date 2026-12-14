@@ -717,8 +717,8 @@ impl Default for UnderwaterPostProcess {
             fft_swell_height: 0.0,
             fft_on: 0.0,
             fft_swell_slope: Vec2::ZERO,
-            shaft_gain: 0.35,
-            shaft_anisotropy: 8.0,
+            shaft_gain: 0.5,
+            shaft_anisotropy: 4.0,
             shaft_range: 12.0,
             meniscus_color: Vec3::new(0.55, 0.75, 0.72),
         }
