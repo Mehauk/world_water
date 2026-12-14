@@ -32,17 +32,19 @@ pub fn sync_body_foam(
     else {
         return;
     };
-    let Some(mut material) = materials.get_mut(&surface.material) else {
-        return;
-    };
-    let extension = &mut material.extension;
-    extension.body_volume = SdfVolume {
-        field_from_world: global.to_matrix().inverse(),
-        ..body.volume
-    };
-    if extension.body_sdf != body.sdf {
-        extension.body_sdf = body.sdf.clone();
-        extension.body_foam = true;
+    for handle in surface.all() {
+        let Some(mut material) = materials.get_mut(handle) else {
+            continue;
+        };
+        let extension = &mut material.extension;
+        extension.body_volume = SdfVolume {
+            field_from_world: global.to_matrix().inverse(),
+            ..body.volume
+        };
+        if extension.body_sdf != body.sdf {
+            extension.body_sdf = body.sdf.clone();
+            extension.body_foam = true;
+        }
     }
 }
 
@@ -65,6 +67,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .insert_resource(WaterSurface {
                 material: handle.clone(),
+                ring_materials: vec![],
             })
             .insert_resource(water_materials)
             .insert_resource(Assets::<Image>::default())

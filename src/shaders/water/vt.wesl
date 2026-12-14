@@ -6,7 +6,7 @@ struct VtFrame {
     span: u32,
     tile_world_size: f32,
     pad0: u32,
-    pad1: u32,
+    lod1_world_size: f32,
 }
 
 fn vt_is_live(vat_texel: vec4<f32>) -> bool {
@@ -31,8 +31,12 @@ fn vt_vat_at(vat: texture_2d<f32>, frame: VtFrame, world: vec2<f32>) -> vec4<f32
     return textureLoad(vat, texel, 0);
 }
 
-fn vt_tile_uv(frame: VtFrame, world: vec2<f32>) -> vec2<f32> {
-    let scaled = world / frame.tile_world_size;
+fn vt_lod_world_size(frame: VtFrame, lod: f32) -> f32 {
+    return select(frame.tile_world_size, frame.lod1_world_size, lod >= 1.0);
+}
+
+fn vt_tile_uv(frame: VtFrame, world: vec2<f32>, lod: f32) -> vec2<f32> {
+    let scaled = world / vt_lod_world_size(frame, lod);
     return scaled - floor(scaled);
 }
 
@@ -41,8 +45,8 @@ fn vt_pool_origin(vat_texel: vec4<f32>) -> vec2<f32> {
 }
 
 fn vt_bilinear(pool: texture_2d<f32>, origin: vec2<f32>, uv: vec2<f32>) -> vec4<f32> {
-    let inner = vec2<f32>(f32(VT_TILE_INNER) - 1.0);
-    let f = clamp(uv, vec2<f32>(0.0), inner - vec2<f32>(0.001)) * inner;
+    let inner = f32(VT_TILE_INNER);
+    let f = clamp(uv * inner, vec2<f32>(0.5), vec2<f32>(inner - 1.5));
     let lower = floor(f);
     let blend = f - lower;
     let base = vec2<i32>(origin) + vec2<i32>(1, 1) + vec2<i32>(i32(lower.x), i32(lower.y));
@@ -53,14 +57,20 @@ fn vt_bilinear(pool: texture_2d<f32>, origin: vec2<f32>, uv: vec2<f32>) -> vec4<
     return mix(mix(a, b, blend.x), mix(c, d, blend.x), blend.y);
 }
 
+fn vt_nearest(pool: texture_2d<f32>, origin: vec2<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let inner = f32(VT_TILE_INNER);
+    let index = clamp(floor(uv * inner), vec2<f32>(0.0), vec2<f32>(inner - 1.0));
+    return textureLoad(pool, vec2<i32>(origin) + vec2<i32>(1, 1) + vec2<i32>(i32(index.x), i32(index.y)), 0);
+}
+
 struct VtTaps {
     values: vec4<f32>,
     blend: vec2<f32>,
 }
 
 fn vt_height_taps(pool: texture_2d<f32>, origin: vec2<f32>, uv: vec2<f32>) -> VtTaps {
-    let inner = vec2<f32>(f32(VT_TILE_INNER) - 1.0);
-    let f = clamp(uv, vec2<f32>(0.0), inner - vec2<f32>(0.001)) * inner;
+    let inner = f32(VT_TILE_INNER);
+    let f = clamp(uv * inner, vec2<f32>(0.5), vec2<f32>(inner - 1.5));
     let lower = floor(f);
     let blend = f - lower;
     let base = vec2<i32>(origin) + vec2<i32>(1, 1) + vec2<i32>(i32(lower.x), i32(lower.y));
@@ -123,7 +133,7 @@ fn vt_vertex_dry(vat: texture_2d<f32>, height_pool: texture_2d<f32>, frame: VtFr
     if (vt_is_flat(entry)) {
         return false;
     }
-    let taps = vt_height_taps(height_pool, vt_pool_origin(entry), vt_tile_uv(frame, world));
+    let taps = vt_height_taps(height_pool, vt_pool_origin(entry), vt_tile_uv(frame, world, entry.z));
     return vt_dry_count(taps.values) == 4u;
 }
 
@@ -135,7 +145,7 @@ fn vt_sample_height(vat: texture_2d<f32>, height_pool: texture_2d<f32>, frame: V
     if (!vt_is_live(entry)) {
         return 0.0;
     }
-    return vt_bilinear(height_pool, vt_pool_origin(entry), vt_tile_uv(frame, world)).x;
+    return vt_bilinear(height_pool, vt_pool_origin(entry), vt_tile_uv(frame, world, entry.z)).x;
 }
 
 fn vt_sample_flow(vat: texture_2d<f32>, flow_pool: texture_2d<f32>, frame: VtFrame, world: vec2<f32>) -> vec2<f32> {
@@ -143,7 +153,7 @@ fn vt_sample_flow(vat: texture_2d<f32>, flow_pool: texture_2d<f32>, frame: VtFra
     if (!vt_is_live(entry) || vt_is_flat(entry)) {
         return vec2<f32>(0.0);
     }
-    return vt_bilinear(flow_pool, vt_pool_origin(entry), vt_tile_uv(frame, world)).xy;
+    return vt_bilinear(flow_pool, vt_pool_origin(entry), vt_tile_uv(frame, world, entry.z)).xy;
 }
 
 fn vt_sample_material_id(vat: texture_2d<f32>, material_pool: texture_2d<f32>, frame: VtFrame, world: vec2<f32>) -> u32 {
@@ -151,7 +161,7 @@ fn vt_sample_material_id(vat: texture_2d<f32>, material_pool: texture_2d<f32>, f
     if (!vt_is_live(entry) || vt_is_flat(entry)) {
         return 0u;
     }
-    return u32(vt_bilinear(material_pool, vt_pool_origin(entry), vt_tile_uv(frame, world)).x + 0.5);
+    return u32(vt_nearest(material_pool, vt_pool_origin(entry), vt_tile_uv(frame, world, entry.z)).x + 0.5);
 }
 
 fn vt_sample_distance(vat: texture_2d<f32>, distance_pool: texture_2d<f32>, frame: VtFrame, world: vec2<f32>) -> f32 {
@@ -159,5 +169,5 @@ fn vt_sample_distance(vat: texture_2d<f32>, distance_pool: texture_2d<f32>, fram
     if (!vt_is_live(entry) || vt_is_flat(entry)) {
         return 0.0;
     }
-    return vt_bilinear(distance_pool, vt_pool_origin(entry), vt_tile_uv(frame, world)).x;
+    return vt_bilinear(distance_pool, vt_pool_origin(entry), vt_tile_uv(frame, world, entry.z)).x;
 }

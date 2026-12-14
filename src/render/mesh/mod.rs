@@ -26,7 +26,7 @@ pub(crate) const HOLE_SHIFT: i32 = 1;
 pub(crate) const HOLE_AXES: i32 = 2 * HOLE_SHIFT + 1;
 pub(crate) const HOLE_VARIANTS: usize = (HOLE_AXES * HOLE_AXES) as usize;
 
-fn ring_step(ring: u32) -> f32 {
+pub(crate) fn ring_step(ring: u32) -> f32 {
     CLIPMAP_BASE_STEP * (1u32 << ring) as f32
 }
 

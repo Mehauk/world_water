@@ -21,8 +21,16 @@ var<storage, read_write> ss_tile_flags: array<u32>;
 var<workgroup> ss_wg_hit: atomic<u32>;
 
 fn screen_space_grid_xy(vertex_id: u32, instance_id: u32) -> vec2<u32> {
-    let grid_x = vertex_id / 2u + ((vertex_id & 0x2u) >> 1u);
-    let grid_y = instance_id + (vertex_id & 0x1u);
+    let quad = vertex_id / 6u;
+    let corner = vertex_id % 6u;
+    let tri = corner / 3u;
+    let s = corner % 3u;
+    let x_first = select(1u, 0u, s == 0u);
+    let y_first = select(0u, 1u, s == 2u);
+    let x_second = select(0u, 1u, s == 1u);
+    let y_second = select(0u, 1u, s >= 1u);
+    let grid_x = quad + select(x_first, x_second, tri == 1u);
+    let grid_y = instance_id + select(y_first, y_second, tri == 1u);
     return vec2<u32>(grid_x, grid_y);
 }
 

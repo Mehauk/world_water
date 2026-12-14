@@ -97,13 +97,13 @@ fn lean_tile_id(corner: vec2<i32>) -> u32 {
     return h;
 }
 
-fn lean_atlas_texel(corner: vec2<i32>, world: vec2<f32>) -> vec2<i32> {
+fn lean_atlas_texel(corner: vec2<i32>, world: vec2<f32>, rot: mat2x2<f32>) -> vec2<i32> {
     let hash = lean_tile_id(corner);
     let off = vec2<f32>(
         f32((hash >> 4u) % 1024u) / 1024.0,
         f32((hash >> 14u) % 1024u) / 1024.0,
     ) * ls.atlas_size;
-    let local = world - lean_center(corner) + off;
+    let local = rot * (world - lean_center(corner)) + off;
     let wrapped = local - floor(local / ls.atlas_size) * ls.atlas_size;
     return vec2<i32>(i32(wrapped.x), i32(wrapped.y));
 }
@@ -115,6 +115,11 @@ fn lean_synthesize(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let cell = vec2<i32>(vec2<u32>(gid.x, gid.y));
     let world = vec2<f32>(vec2<u32>(gid.x, gid.y)) * ls.texel;
+    let flow = textureLoad(lean_flow, cell, 0).xy;
+    let theta = atan2(flow.y, flow.x) * ls.flow_gain;
+    let cs = cos(theta);
+    let sn = sin(theta);
+    let rot = mat2x2<f32>(cs, -sn, sn, cs);
     let tri = lean_lattice(world);
     var bx = 0.0;
     var by = 0.0;
@@ -123,26 +128,25 @@ fn lean_synthesize(@builtin(global_invocation_id) gid: vec3<u32>) {
     var mxy = 0.0;
     let corners = array<vec2<i32>, 3>(tri.c0, tri.c1, tri.c2);
     let weights = array<f32, 3>(tri.w0, tri.w1, tri.w2);
+    let mean_norm = max(tri.w0 + tri.w1 + tri.w2, 1.0e-6);
+    let cov_norm = max(tri.w0 * tri.w0 + tri.w1 * tri.w1 + tri.w2 * tri.w2, 1.0e-6);
     for (var k: u32 = 0u; k < 3u; k = k + 1u) {
-        let n = weights[k];
-        let texel = lean_atlas_texel(corners[k], world);
+        let m = weights[k] / mean_norm;
+        let n = weights[k] / sqrt(cov_norm);
+        let texel = lean_atlas_texel(corners[k], world, rot);
         let mean = textureLoad(lean_mean, texel, 0).xy;
         let moments = textureLoad(lean_moments, texel, 0).xyz;
-        bx += n * mean.x;
-        by += n * mean.y;
-        mxx += n * n * moments.x;
-        myy += n * n * moments.y;
-        mxy += n * n * moments.z;
+        bx += m * mean.x;
+        by += m * mean.y;
+        mxx += n * n * (moments.x - mean.x * mean.x);
+        myy += n * n * (moments.y - mean.y * mean.y);
+        mxy += n * n * (moments.z - mean.x * mean.y);
     }
-    let flow = textureLoad(lean_flow, cell, 0).xy;
-    let theta = atan2(flow.y, flow.x) * ls.flow_gain;
-    let cs = cos(theta);
-    let sn = sin(theta);
     let rbx = cs * bx - sn * by;
     let rby = sn * bx + cs * by;
-    let c00 = mxx - bx * bx;
-    let c01 = mxy - bx * by;
-    let c11 = myy - by * by;
+    let c00 = mxx;
+    let c01 = mxy;
+    let c11 = myy;
     let sxx = cs * cs * c00 - 2.0 * sn * cs * c01 + sn * sn * c11;
     let syy = sn * sn * c00 + 2.0 * sn * cs * c01 + cs * cs * c11;
     let sxy = sn * cs * (c00 - c11) + (cs * cs - sn * sn) * c01;

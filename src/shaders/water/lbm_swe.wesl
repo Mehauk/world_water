@@ -4,8 +4,6 @@ const LBM_BOUNDARY_FREE_SLIP: u32 = 2u;
 const LBM_BOUNDARY_INFLOW: u32 = 3u;
 const LBM_BOUNDARY_OUTFLOW: u32 = 4u;
 
-const LBM_REGION_F: u32 = 0u;
-const LBM_REGION_NEXT: u32 = 1u;
 const LBM_REGION_EQ: u32 = 2u;
 
 const LBM_E: array<vec2<f32>, 9> = array<vec2<f32>, 9>(
@@ -35,7 +33,7 @@ struct LbmSim {
     outflow_depth: f32,
     width: u32,
     height: u32,
-    pad0: u32,
+    region: u32,
     pad1: u32,
 }
 
@@ -66,6 +64,14 @@ fn lbm_cells() -> u32 {
 
 fn lbm_cell(x: u32, y: u32) -> u32 {
     return y * lbm_sim.width + x;
+}
+
+fn lbm_read_region() -> u32 {
+    return lbm_sim.region % 2u;
+}
+
+fn lbm_write_region() -> u32 {
+    return (lbm_sim.region + 1u) % 2u;
 }
 
 fn lbm_word(region: u32, cell: u32, a: u32) -> u32 {
@@ -130,7 +136,7 @@ fn lbm_moment(region: u32, cell: u32) -> vec3<f32> {
     if (abs(h) < 1.0e-9) {
         return vec3<f32>(0.0, 0.0, 0.0);
     }
-    return vec3<f32>(h, mx / h, my / h);
+    return vec3<f32>(h, lbm_sim.lattice_speed * mx / h, lbm_sim.lattice_speed * my / h);
 }
 
 fn lbm_clamp(h: f32, u: f32, v: f32) -> vec2<f32> {
@@ -189,14 +195,35 @@ fn lbm_blocked(origin: u32, a: u32) -> bool {
     return lbm_is_solid(lbm_cell(u32(tx), u32(ty)));
 }
 
+fn lbm_free_slip_at(x: u32, y: u32) -> bool {
+    if (x >= lbm_sim.width || y >= lbm_sim.height) {
+        return false;
+    }
+    let cell = lbm_cell(x, y);
+    return lbm_solid[cell] == 0u && lbm_boundary[cell] == LBM_BOUNDARY_FREE_SLIP;
+}
+
 fn lbm_reflect(origin: u32, a: u32) -> u32 {
-    let tx = i32(origin % lbm_sim.width) + i32(LBM_E[a].x);
-    let ty = i32(origin / lbm_sim.width) + i32(LBM_E[a].y);
+    let ox = origin % lbm_sim.width;
+    let oy = origin / lbm_sim.width;
+    let tx = i32(ox) + i32(LBM_E[a].x);
+    let ty = i32(oy) + i32(LBM_E[a].y);
     if (tx < 0 || ty < 0 || u32(tx) >= lbm_sim.width || u32(ty) >= lbm_sim.height) {
         return LBM_OPP[a];
     }
     let wall = lbm_cell(u32(tx), u32(ty));
     if (lbm_solid[wall] == 0u && lbm_boundary[wall] == LBM_BOUNDARY_FREE_SLIP) {
+        if (LBM_E[a].x != 0.0 && LBM_E[a].y != 0.0) {
+            let x_wall = lbm_free_slip_at(u32(tx), oy);
+            let y_wall = lbm_free_slip_at(ox, u32(ty));
+            if (x_wall && !y_wall) {
+                return LBM_MIRROR_X[a];
+            }
+            if (y_wall && !x_wall) {
+                return LBM_MIRROR_Y[a];
+            }
+            return LBM_OPP[a];
+        }
         if (LBM_E[a].x != 0.0) {
             return LBM_MIRROR_X[a];
         }
@@ -241,26 +268,28 @@ fn lbm_stream(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (cell >= lbm_cells()) {
         return;
     }
+    let read = lbm_read_region();
+    let write = lbm_write_region();
     if (lbm_is_solid(cell) || lbm_is_dry(cell)) {
-        lbm_zero(LBM_REGION_NEXT, cell);
+        lbm_zero(write, cell);
         return;
     }
     var out: array<f32, 9>;
     for (var a: u32 = 0u; a < 9u; a = a + 1u) {
-        let s = lbm_source(LBM_REGION_F, cell, a);
+        let s = lbm_source(read, cell, a);
         if (s >= 0) {
-            out[a] = out[a] + lbm_relax(LBM_REGION_F, u32(s), a, lbm_force(u32(s)));
+            out[a] = out[a] + lbm_relax(read, u32(s), a, lbm_force(u32(s)));
         }
     }
     let own = lbm_force(cell);
     for (var b: u32 = 0u; b < 9u; b = b + 1u) {
         if (lbm_blocked(cell, b)) {
             let r = lbm_reflect(cell, b);
-            out[r] = out[r] + lbm_relax(LBM_REGION_F, cell, b, own);
+            out[r] = out[r] + lbm_relax(read, cell, b, own);
         }
     }
     for (var a: u32 = 0u; a < 9u; a = a + 1u) {
-        lbm_set(LBM_REGION_NEXT, cell, a, out[a]);
+        lbm_set(write, cell, a, out[a]);
     }
 }
 
@@ -270,6 +299,7 @@ fn lbm_boundaries(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (cell >= lbm_cells()) {
         return;
     }
+    let write = lbm_write_region();
     let kind = lbm_boundary[cell];
     var ux = 0.0;
     var uy = 0.0;
@@ -278,7 +308,7 @@ fn lbm_boundaries(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (kind == LBM_BOUNDARY_INFLOW) {
         var f: array<f32, 9>;
         for (var a: u32 = 0u; a < 9u; a = a + 1u) {
-            f[a] = lbm_get(LBM_REGION_NEXT, cell, a);
+            f[a] = lbm_get(write, cell, a);
         }
         ux = lbm_sim.inflow_x;
         uy = lbm_sim.inflow_y;
@@ -287,11 +317,11 @@ fn lbm_boundaries(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else if (kind == LBM_BOUNDARY_OUTFLOW) {
         var f: array<f32, 9>;
         for (var a: u32 = 0u; a < 9u; a = a + 1u) {
-            f[a] = lbm_get(LBM_REGION_NEXT, cell, a);
+            f[a] = lbm_get(write, cell, a);
         }
         rho = max(lbm_sim.outflow_depth, 1.0e-3);
-        ux = 1.0 - (f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho;
-        uy = (f[2] + f[3] - f[7] - f[8]) / rho;
+        ux = (f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho - 1.0;
+        uy = (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux));
         unknowns = array<u32, 3>(5u, 4u, 6u);
     } else {
         return;
@@ -300,10 +330,10 @@ fn lbm_boundaries(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var i: u32 = 0u; i < 3u; i = i + 1u) {
         let a = unknowns[i];
         let opposite = LBM_OPP[a];
-        let value = lbm_get(LBM_REGION_NEXT, cell, opposite)
+        let value = lbm_get(write, cell, opposite)
             + eq[a]
             - eq[opposite];
-        lbm_set(LBM_REGION_NEXT, cell, a, value);
+        lbm_set(write, cell, a, value);
     }
 }
 
@@ -313,17 +343,18 @@ fn lbm_macro(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (cell >= lbm_cells()) {
         return;
     }
+    let write = lbm_write_region();
     if (lbm_is_solid(cell)) {
         lbm_depth[cell] = 0.0;
         lbm_velocity[cell] = vec2<f32>(0.0, 0.0);
-        lbm_zero(LBM_REGION_NEXT, cell);
+        lbm_zero(write, cell);
         return;
     }
-    let m = lbm_moment(LBM_REGION_NEXT, cell);
+    let m = lbm_moment(write, cell);
     if (m.x <= 0.0) {
         lbm_depth[cell] = 0.0;
         lbm_velocity[cell] = vec2<f32>(0.0, 0.0);
-        lbm_zero(LBM_REGION_NEXT, cell);
+        lbm_zero(write, cell);
         return;
     }
     let clamped = lbm_clamp(m.x, m.y, m.z);
@@ -331,8 +362,8 @@ fn lbm_macro(@builtin(global_invocation_id) gid: vec3<u32>) {
         let before = lbm_equilibrium(m.x, m.y, m.z);
         let after = lbm_equilibrium(m.x, clamped.x, clamped.y);
         for (var a: u32 = 0u; a < 9u; a = a + 1u) {
-            let value = lbm_get(LBM_REGION_NEXT, cell, a) + after[a] - before[a];
-            lbm_set(LBM_REGION_NEXT, cell, a, value);
+            let value = lbm_get(write, cell, a) + after[a] - before[a];
+            lbm_set(write, cell, a, value);
         }
     }
     lbm_depth[cell] = m.x;

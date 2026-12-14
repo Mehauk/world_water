@@ -31,8 +31,8 @@ use crate::ocean::fft::{
     SWELL_FADE, SWELL_LOOP_PERIOD, SWELL_TILE_SIZE, fft_placeholder_image, spawn_fft_bake,
 };
 use crate::render::mesh::{
-    CLIPMAP_RINGS, HOLE_AXES, HOLE_SHIFT, HOLE_VARIANTS, Sea, SeaRing, SeaRingHole, build_water_clipmap_ring,
-    hole_variant,
+    CLIPMAP_RINGS, HOLE_AXES, HOLE_SHIFT, HOLE_VARIANTS, Sea, SeaRing, SeaRingHole,
+    build_water_clipmap_ring, hole_variant, ring_step,
 };
 use crate::simulation::{scalar_placeholder_image, terrain_sampler};
 
@@ -667,6 +667,13 @@ impl bevy_shader_kit::DynamicParamExtension for WaterMaterialExt {
 #[derive(Resource)]
 pub struct WaterSurface {
     pub material: Handle<WaterMaterial>,
+    pub ring_materials: Vec<Handle<WaterMaterial>>,
+}
+
+impl WaterSurface {
+    pub fn all(&self) -> impl Iterator<Item = &Handle<WaterMaterial>> {
+        std::iter::once(&self.material).chain(self.ring_materials.iter())
+    }
 }
 
 const EMPTY_SDF: f32 = 1.0e6;
@@ -852,7 +859,7 @@ pub(crate) fn setup_water_surface(
     sea_state: Res<SeaState>,
 ) {
     let placeholder = images.add(fft_placeholder_image());
-    let material = water_materials.add(WaterMaterial {
+    let template = WaterMaterial {
         base: StandardMaterial {
             base_color: Color::WHITE,
             alpha_mode: AlphaMode::Opaque,
@@ -890,9 +897,17 @@ pub(crate) fn setup_water_surface(
             chop_derivatives: placeholder.clone(),
             ..default()
         },
-    });
+    };
+    let ring_materials: Vec<Handle<WaterMaterial>> = (0..CLIPMAP_RINGS)
+        .map(|ring| {
+            let mut material = template.clone();
+            material.extension.params.swell_edge_length = ring_step(ring);
+            water_materials.add(material)
+        })
+        .collect();
     commands.insert_resource(WaterSurface {
-        material: material.clone(),
+        material: ring_materials[0].clone(),
+        ring_materials: ring_materials[1..].to_vec(),
     });
     commands.insert_resource(FftWaterTextures {
         ready: false,
@@ -908,7 +923,7 @@ pub(crate) fn setup_water_surface(
             Sea,
             SeaRing(ring),
             Transform::from_xyz(0.0, sea_state.sea_level, 0.0),
-            MeshMaterial3d(material.clone()),
+            MeshMaterial3d(ring_materials[ring as usize].clone()),
             NotShadowCaster,
         );
         if ring == 0 {
@@ -945,39 +960,41 @@ pub(crate) fn sync_water_params(
     let Some(surface) = surface else {
         return;
     };
-    let Some(mut material) = materials.get_mut(&surface.material) else {
-        return;
-    };
-    let mut params = material.extension.params;
-    params.time = time.elapsed_secs();
-    params.water_height = sea_state.sea_level;
-    params.wave_energy = sea_state.effective_wave_energy();
-    params.refraction = sea_state.refraction;
-    params.optics = sea_state.optics;
-    material.extension.params = params;
-    material.extension.swells = sea_state.effective_swells();
-    material.extension.detail_settings = sea_state.detail;
-    material.extension.dye_settings = sea_state.dye;
-    material.extension.caustics_settings = sea_state.caustics;
-    material.extension.coast_settings = sea_state.coast_uniform();
-    material.extension.coast = sea_state.coast_enabled;
+    for handle in surface.all() {
+        let Some(mut material) = materials.get_mut(handle) else {
+            continue;
+        };
+        let mut params = material.extension.params;
+        params.time = time.elapsed_secs();
+        params.water_height = sea_state.sea_level;
+        params.wave_energy = sea_state.effective_wave_energy();
+        params.refraction = sea_state.refraction;
+        params.optics = sea_state.optics;
+        material.extension.params = params;
+        material.extension.swells = sea_state.effective_swells();
+        material.extension.detail_settings = sea_state.detail;
+        material.extension.dye_settings = sea_state.dye;
+        material.extension.caustics_settings = sea_state.caustics;
+        material.extension.coast_settings = sea_state.coast_uniform();
+        material.extension.coast = sea_state.coast_enabled;
 
-    let (swell_strength, chop_strength) = sea_state.effective_fft_strengths();
-    let mut fft_params = material.extension.fft_params;
-    fft_params.swell_strength = swell_strength;
-    fft_params.chop_strength = chop_strength;
-    fft_params.whitecap_gain =
-        WHITECAP_BASE + WHITECAP_ENERGY * sea_state.effective_wave_energy();
-    material.extension.fft_params = fft_params;
-    if let Some(textures) = fft_textures {
-        if textures.ready {
-            material.extension.swell_displacement = textures.swell_displacement.clone();
-            material.extension.swell_derivatives = textures.swell_derivatives.clone();
-            material.extension.chop_displacement = textures.chop_displacement.clone();
-            material.extension.chop_derivatives = textures.chop_derivatives.clone();
+        let (swell_strength, chop_strength) = sea_state.effective_fft_strengths();
+        let mut fft_params = material.extension.fft_params;
+        fft_params.swell_strength = swell_strength;
+        fft_params.chop_strength = chop_strength;
+        fft_params.whitecap_gain =
+            WHITECAP_BASE + WHITECAP_ENERGY * sea_state.effective_wave_energy();
+        material.extension.fft_params = fft_params;
+        if let Some(textures) = &fft_textures {
+            if textures.ready {
+                material.extension.swell_displacement = textures.swell_displacement.clone();
+                material.extension.swell_derivatives = textures.swell_derivatives.clone();
+                material.extension.chop_displacement = textures.chop_displacement.clone();
+                material.extension.chop_derivatives = textures.chop_derivatives.clone();
+            }
+            material.extension.fft =
+                textures.ready && sea_state.fft_enabled && sea_state.swells_enabled;
         }
-        material.extension.fft =
-            textures.ready && sea_state.fft_enabled && sea_state.swells_enabled;
     }
 }
 
@@ -985,15 +1002,20 @@ pub fn flip_material_flag(
     surface: Option<&WaterSurface>,
     materials: &mut Assets<WaterMaterial>,
     label: &str,
-    flag: impl FnOnce(&mut WaterMaterialExt) -> &mut bool,
+    mut flag: impl FnMut(&mut WaterMaterialExt) -> &mut bool,
 ) -> Option<String> {
     let surface = surface?;
-    let mut material = materials.get_mut(&surface.material)?;
-    let value = flag(&mut material.extension);
-    *value = !*value;
-    Some(format!("{label}: {}", if *value { "on" } else { "off" }))
+    let mut flipped = None;
+    for handle in surface.all() {
+        let Some(mut material) = materials.get_mut(handle) else {
+            continue;
+        };
+        let value = flag(&mut material.extension);
+        *value = !*value;
+        flipped = Some(*value);
+    }
+    flipped.map(|on| format!("{label}: {}", if on { "on" } else { "off" }))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -1545,6 +1567,7 @@ mod tests {
             .insert_resource(SeaState::default())
             .insert_resource(WaterSurface {
                 material: handle.clone(),
+                ring_materials: vec![],
             })
             .insert_resource(materials)
             .add_systems(Update, (drive_sea_level, sync_water_params));
@@ -1595,6 +1618,7 @@ mod tests {
             })
             .insert_resource(WaterSurface {
                 material: handle.clone(),
+                ring_materials: vec![],
             })
             .insert_resource(materials)
             .add_systems(Update, sync_water_params);
@@ -1620,6 +1644,7 @@ mod tests {
         });
         let surface = WaterSurface {
             material: handle.clone(),
+            ring_materials: vec![],
         };
         flip_material_flag(Some(&surface), &mut materials, "Water detail", |ext| {
             &mut ext.detail
@@ -1641,6 +1666,7 @@ mod tests {
             .insert_resource(SeaState::default())
             .insert_resource(WaterSurface {
                 material: handle.clone(),
+                ring_materials: vec![],
             })
             .insert_resource(materials)
             .add_systems(Update, sync_water_params);
@@ -1678,6 +1704,7 @@ mod tests {
             })
             .insert_resource(WaterSurface {
                 material: handle.clone(),
+                ring_materials: vec![],
             })
             .insert_resource(FftWaterTextures {
                 ready: false,
@@ -1715,6 +1742,7 @@ mod tests {
             })
             .insert_resource(WaterSurface {
                 material: handle.clone(),
+                ring_materials: vec![],
             })
             .insert_resource(materials)
             .add_systems(Update, (drive_sea_level, sync_water_params).chain());
@@ -1726,5 +1754,94 @@ mod tests {
             .unwrap();
         assert!((material.extension.coast_settings.feather_depth - 0.25).abs() < 1.0e-6);
         assert!(material.extension.coast);
+    }
+
+    #[test]
+    fn every_sea_ring_carries_its_own_edge_length() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SeaState::default())
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<WaterMaterial>>()
+            .add_systems(Startup, setup_water_surface);
+        app.update();
+
+        let handles: Vec<Handle<WaterMaterial>> = app
+            .world()
+            .resource::<WaterSurface>()
+            .all()
+            .cloned()
+            .collect();
+        assert_eq!(handles.len(), CLIPMAP_RINGS as usize);
+        let unique: std::collections::HashSet<_> = handles.iter().collect();
+        assert_eq!(
+            unique.len(),
+            handles.len(),
+            "each ring owns its own material"
+        );
+        let materials = app.world().resource::<Assets<WaterMaterial>>();
+        for (ring, handle) in handles.iter().enumerate() {
+            let material = materials.get(handle).expect("the ring material");
+            assert!(
+                (material.extension.params.swell_edge_length - ring_step(ring as u32)).abs()
+                    < 1.0e-6,
+                "ring {ring} must damp swells at its own vertex spacing"
+            );
+        }
+        assert_eq!(nyquist_wave_damp(40.0, ring_step(0)), 1.0);
+        assert!(
+            nyquist_wave_damp(40.0, ring_step(CLIPMAP_RINGS - 1)) < 1.0e-3,
+            "a swell a coarse ring cannot resolve has to be filtered out"
+        );
+    }
+
+    #[test]
+    fn every_ring_material_follows_the_sea_state() {
+        let mut materials = Assets::<WaterMaterial>::default();
+        let near = materials.add(WaterMaterial::default());
+        let far = materials.add(WaterMaterial::default());
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(20),
+            ))
+            .insert_resource(SeaState {
+                refraction: 0.9,
+                ..default()
+            })
+            .insert_resource(WaterSurface {
+                material: near.clone(),
+                ring_materials: vec![far.clone()],
+            })
+            .insert_resource(materials)
+            .add_systems(Update, sync_water_params);
+        app.update();
+
+        {
+            let materials = app.world().resource::<Assets<WaterMaterial>>();
+            for handle in [&near, &far] {
+                assert!(
+                    (materials.get(handle).unwrap().extension.params.refraction - 0.9).abs()
+                        < 1.0e-6,
+                    "the coarse rings must not freeze while the sea animates"
+                );
+            }
+        }
+
+        let toggled = WaterSurface {
+            material: near.clone(),
+            ring_materials: vec![far.clone()],
+        };
+        let mut materials = app.world_mut().resource_mut::<Assets<WaterMaterial>>();
+        flip_material_flag(Some(&toggled), &mut materials, "Water detail", |ext| {
+            &mut ext.detail
+        });
+        for handle in [&near, &far] {
+            assert!(
+                !materials.get(handle).unwrap().extension.detail,
+                "a console toggle flips every ring, not just the first"
+            );
+        }
     }
 }

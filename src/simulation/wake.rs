@@ -346,10 +346,12 @@ pub fn publish_wakes(
     let (Some(surface), Some(mut materials)) = (surface, materials) else {
         return;
     };
-    let Some(mut material) = materials.get_mut(&surface.material) else {
-        return;
-    };
-    material.extension.wakes = field.set;
+    for handle in surface.all() {
+        let Some(mut material) = materials.get_mut(handle) else {
+            continue;
+        };
+        material.extension.wakes = field.set;
+    }
 }
 
 #[cfg(test)]
@@ -530,6 +532,7 @@ mod tests {
             .insert_resource(materials)
             .insert_resource(WaterSurface {
                 material: handle.clone(),
+                ring_materials: vec![],
             })
             .insert_resource(BoatFleet {
                 enabled: true,
@@ -574,6 +577,7 @@ mod tests {
             .insert_resource(materials)
             .insert_resource(WaterSurface {
                 material: handle.clone(),
+                ring_materials: vec![],
             })
             .init_resource::<WakeField>()
             .add_systems(Update, publish_wakes);

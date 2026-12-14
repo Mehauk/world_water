@@ -170,11 +170,11 @@ fn fft_synth_frame(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(256)
 fn fft_synth_ifft(
-    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(workgroup_id) wg: vec3<u32>,
     @builtin(local_invocation_index) lid: u32,
 ) {
     let n = fs.size;
-    let line = gid.x;
+    let line = wg.x;
     let i = lid;
     var a = vec4<f32>(0.0);
     var b = vec4<f32>(0.0);

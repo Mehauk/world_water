@@ -43,7 +43,7 @@ fn subd_sibling(key: u32) -> u32 {
 }
 
 fn subd_sibling_merges(index: u32, key: u32) -> bool {
-    let mate = index ^ 1u;
+    let mate = select(index + 1u, index - 1u, (key & 1u) != 0u);
     if (mate >= subd.count) {
         return false;
     }
@@ -121,7 +121,7 @@ fn subd_mat_mul(a: SubdMat, b: SubdMat) -> SubdMat {
 }
 
 fn subd_key_matrix(key: u32) -> SubdMat {
-    let bits = 31u - firstLeadingBit(key);
+    let bits = u32(firstLeadingBit(key));
     var matrix = subd_identity();
     for (var index: u32 = 0u; index < bits; index = index + 1u) {
         let shift = bits - 1u - index;

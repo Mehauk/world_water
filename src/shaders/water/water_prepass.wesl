@@ -11,7 +11,7 @@ struct WaterPrePass {
     time: f32,
     fbm_gain: f32,
     texel: f32,
-    pad0: f32,
+    near: f32,
     pad1: f32,
 }
 
@@ -89,24 +89,21 @@ fn water_prepass_displace(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let cell = vec2<i32>(vec2<u32>(gid.x, gid.y));
-    let d = textureLoad(wp_depth, cell, 0).x;
-    if (d <= 0.0) {
+    let ndc_depth = textureLoad(wp_depth, cell, 0).x;
+    if (ndc_depth <= 0.0) {
         textureStore(wp_displacement_out, cell, vec4<f32>(0.0, 0.0, 0.0, 0.0));
         return;
     }
+    let d = wp.near / ndc_depth;
     let ndc = (vec2<f32>(vec2<u32>(gid.x, gid.y)) + vec2<f32>(0.5, 0.5)) / vec2<f32>(wp.size) * 2.0 - vec2<f32>(1.0, 1.0);
     let world = wp.cam_pos.xyz
         + wp.cam_fwd.xyz * d
         + wp.cam_right.xyz * (ndc.x * wp.wide_tan * wp.aspect * d)
         + wp.cam_up.xyz * (ndc.y * wp.wide_tan * d);
-    let flow = textureLoad(wp_flow, wp_flow_texel(world.xy), 0).xy;
-    let dh = wp.texel;
-    let h_here = wp_fbm(world.xy, flow, wp.time);
-    let h_east = wp_fbm(world.xy + vec2<f32>(dh, 0.0), flow, wp.time);
-    let h_north = wp_fbm(world.xy + vec2<f32>(0.0, dh), flow, wp.time);
-    let grad = vec2<f32>(h_east - h_here, h_north - h_here) / dh * wp.fbm_gain;
-    let disp = grad + textureLoad(wp_particles, cell, 0).xy;
-    textureStore(wp_displacement_out, cell, vec4<f32>(disp, 0.0, 0.0));
+    let flow = textureLoad(wp_flow, wp_flow_texel(world.xz), 0).xy;
+    let h_here = wp_fbm(world.xz, flow, wp.time);
+    let height = h_here * wp.fbm_gain + textureLoad(wp_particles, cell, 0).x;
+    textureStore(wp_displacement_out, cell, vec4<f32>(height, 0.0, 0.0, 0.0));
 }
 
 @compute @workgroup_size(8, 8)
@@ -116,11 +113,13 @@ fn water_prepass_normal(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let cell = vec2<i32>(vec2<u32>(gid.x, gid.y));
     let dims = vec2<i32>(vec2<u32>(wp.size.x, wp.size.y));
-    let west = textureLoad(wp_displacement, vec2<i32>(max(cell.x - 1, 0), cell.y), 0).xy;
-    let east = textureLoad(wp_displacement, vec2<i32>(min(cell.x + 1, dims.x - 1), cell.y), 0).xy;
-    let south = textureLoad(wp_displacement, vec2<i32>(cell.x, max(cell.y - 1, 0)), 0).xy;
-    let north = textureLoad(wp_displacement, vec2<i32>(cell.x, min(cell.y + 1, dims.y - 1)), 0).xy;
-    let g = ((east - west) + (north - south)) * 0.5;
-    let normal = normalize(vec3(-g.x, -g.y, 2.0));
+    let dh = wp.texel;
+    let west = textureLoad(wp_displacement, vec2<i32>(max(cell.x - 1, 0), cell.y), 0).x;
+    let east = textureLoad(wp_displacement, vec2<i32>(min(cell.x + 1, dims.x - 1), cell.y), 0).x;
+    let south = textureLoad(wp_displacement, vec2<i32>(cell.x, max(cell.y - 1, 0)), 0).x;
+    let north = textureLoad(wp_displacement, vec2<i32>(cell.x, min(cell.y + 1, dims.y - 1)), 0).x;
+    let gx = (east - west) / (2.0 * dh);
+    let gz = (north - south) / (2.0 * dh);
+    let normal = normalize(vec3(-gx, 1.0, -gz));
     textureStore(wp_normal_out, cell, vec4<f32>(normal, 0.0));
 }

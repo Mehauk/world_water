@@ -3,6 +3,8 @@ struct SweSim {
     texel: f32,
     time_step: f32,
     damping: f32,
+    wind_x: f32,
+    wind_y: f32,
     width: u32,
     height: u32,
     substeps: u32,

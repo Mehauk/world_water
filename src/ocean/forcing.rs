@@ -79,7 +79,8 @@ pub fn gerstner_wave(forcing: &SurfaceForcing, rng: &mut u32, num_waves: u32) ->
     let median = forcing.median_swell_length();
     let wavelength = median * (0.5 + 1.5 * next_unit(rng));
     let amplitude = wavelength * AMPLITUDE_RATIO;
-    let omega = (GRAVITY * std::f32::consts::TAU / wavelength).sqrt();
+    let k = std::f32::consts::TAU / wavelength;
+    let omega = (GRAVITY * k).sqrt();
     let angle = (next_unit(rng) - 0.5) * DIRECTION_SPREAD;
     let (s, c) = angle.sin_cos();
     let direction = vec2(
@@ -92,7 +93,7 @@ pub fn gerstner_wave(forcing: &SurfaceForcing, rng: &mut u32, num_waves: u32) ->
         amplitude,
         wavelength,
         speed: GRAVITY / omega,
-        steepness: GERSTNER_STEEPNESS / (omega * amplitude * num_waves as f32),
+        steepness: GERSTNER_STEEPNESS / (k * amplitude * num_waves as f32),
         pad0: 0.0,
         pad1: 0.0,
     }
@@ -101,10 +102,7 @@ pub fn gerstner_wave(forcing: &SurfaceForcing, rng: &mut u32, num_waves: u32) ->
 pub fn gerstner_steepness_sum(waves: &[SwellWave]) -> f32 {
     waves
         .iter()
-        .map(|w| {
-            let omega = (GRAVITY * std::f32::consts::TAU / w.wavelength).sqrt();
-            w.steepness * omega * w.amplitude
-        })
+        .map(|w| w.steepness * (std::f32::consts::TAU / w.wavelength) * w.amplitude)
         .sum()
 }
 
@@ -256,15 +254,44 @@ mod tests {
                 assert!(wave.wavelength >= weather.median_swell_length() * 0.5 - 1.0e-3);
                 assert!(wave.wavelength <= weather.median_swell_length() * 2.0 + 1.0e-3);
                 assert!(wave.direction.length() > 0.99);
-                let single = gerstner_steepness_sum(&[wave]);
-                peak = peak.max(single);
+                let k = std::f32::consts::TAU / wave.wavelength;
+                peak = peak.max(wave.steepness * k * wave.amplitude);
             }
             assert!(
                 peak * num_waves as f32 <= 1.0 + 1.0e-4,
-                "beaufort {force}: sum of Q w A must stay at or below one: {}",
+                "beaufort {force}: sum of Q k A must stay at or below one: {}",
                 peak * num_waves as f32
             );
         }
+    }
+
+    #[test]
+    fn sub_metre_swell_stays_below_the_looping_threshold() {
+        let ripple = SurfaceForcing {
+            wind_speed: 0.4,
+            ..Default::default()
+        };
+        let num_waves = 32;
+        let mut rng = 9_021_001;
+        let waves: Vec<SwellWave> = (0..num_waves)
+            .map(|_| gerstner_wave(&ripple, &mut rng, num_waves))
+            .collect();
+        assert!(
+            waves.iter().all(|w| w.wavelength < 1.0),
+            "a 0.4 m/s breeze must raise sub-metre waves only"
+        );
+        let shader_loop_sum: f32 = waves
+            .iter()
+            .map(|w| w.steepness * (std::f32::consts::TAU / w.wavelength) * w.amplitude)
+            .sum();
+        assert!(
+            shader_loop_sum <= 1.0 + 1.0e-4,
+            "sub-metre waves must not loop the surface: sum of Q k A = {shader_loop_sum}"
+        );
+        assert!(
+            (gerstner_steepness_sum(&waves) - shader_loop_sum).abs() <= 1.0e-4,
+            "gerstner_steepness_sum must measure the shader's Q k A loop condition"
+        );
     }
 
     #[test]

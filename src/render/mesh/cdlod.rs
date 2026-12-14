@@ -65,10 +65,9 @@ pub fn cdlod_patch_mesh(grid: u32) -> (Vec<[f32; 2]>, Vec<u32>) {
     (vertices, indices)
 }
 
-pub fn cdlod_morph_vertex(grid_xy: UVec2, step: f32, morph: f32) -> Vec2 {
-    let snap = step * 0.5 * morph;
-    let x = grid_xy.x as f32 - if grid_xy.x % 2 == 1 { snap } else { 0.0 };
-    let y = grid_xy.y as f32 - if grid_xy.y % 2 == 1 { snap } else { 0.0 };
+pub fn cdlod_morph_vertex(grid_xy: UVec2, morph: f32) -> Vec2 {
+    let x = grid_xy.x as f32 - if grid_xy.x % 2 == 1 { morph } else { 0.0 };
+    let y = grid_xy.y as f32 - if grid_xy.y % 2 == 1 { morph } else { 0.0 };
     Vec2::new(x, y)
 }
 
@@ -95,14 +94,47 @@ mod tests {
     }
 
     #[test]
-    fn morph_zero_is_identity_and_one_collapses_odd_vertices() {
-        let step = 2.0;
-        let even = cdlod_morph_vertex(UVec2::new(2, 2), step, 0.0);
-        assert_eq!(even, Vec2::new(2.0, 2.0));
-        let odd = cdlod_morph_vertex(UVec2::new(3, 3), step, 1.0);
-        assert_eq!(odd, Vec2::new(2.0, 2.0));
-        let edge = cdlod_morph_vertex(UVec2::new(32, 32), step, 1.0);
-        assert_eq!(edge, Vec2::new(32.0, 32.0));
+    fn morph_zero_is_identity() {
+        for y in 0..CDLOD_GRID_SIZE {
+            for x in 0..CDLOD_GRID_SIZE {
+                let p = cdlod_morph_vertex(UVec2::new(x, y), 0.0);
+                assert_eq!(p, Vec2::new(x as f32, y as f32));
+            }
+        }
+    }
+
+    #[test]
+    fn morph_one_collapses_the_grid_onto_the_coarser_grid() {
+        for y in 0..CDLOD_GRID_SIZE {
+            for x in 0..CDLOD_GRID_SIZE {
+                let p = cdlod_morph_vertex(UVec2::new(x, y), 1.0);
+                let snapped = Vec2::new((x - x % 2) as f32, (y - y % 2) as f32);
+                assert_eq!(p, snapped, "vertex ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn morphing_never_inverts_a_triangle() {
+        let (_, indices) = cdlod_patch_mesh(CDLOD_GRID_SIZE);
+        let grid: Vec<UVec2> = (0..CDLOD_GRID_SIZE)
+            .flat_map(|y| (0..CDLOD_GRID_SIZE).map(move |x| UVec2::new(x, y)))
+            .collect();
+        for m in 0..=40 {
+            let morph = m as f32 / 40.0;
+            let points: Vec<Vec2> = grid.iter().map(|g| cdlod_morph_vertex(*g, morph)).collect();
+            for tri in indices.chunks(3) {
+                let a = points[tri[0] as usize];
+                let b = points[tri[1] as usize];
+                let c = points[tri[2] as usize];
+                let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                assert!(area <= 0.0, "morph {morph} triangle {tri:?} inverted");
+                assert!(
+                    morph >= 1.0 || area < 0.0,
+                    "morph {morph} triangle {tri:?} degenerate before full morph"
+                );
+            }
+        }
     }
 
     #[test]

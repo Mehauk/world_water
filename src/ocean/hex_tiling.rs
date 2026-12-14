@@ -113,6 +113,22 @@ impl HexTiler {
     }
 }
 
+pub fn hex_exemplar_bilinear(texels: Vec2, dims: IVec2, fetch: &dyn Fn(IVec2) -> f32) -> f32 {
+    let pos = texels - Vec2::splat(0.5);
+    let lo = pos.floor();
+    let f = pos - lo;
+    let wrap = |p: IVec2| IVec2::new(p.x.rem_euclid(dims.x), p.y.rem_euclid(dims.y));
+    let lx = lo.x as i32;
+    let ly = lo.y as i32;
+    let a = fetch(wrap(IVec2::new(lx, ly)));
+    let b = fetch(wrap(IVec2::new(lx + 1, ly)));
+    let c = fetch(wrap(IVec2::new(lx, ly + 1)));
+    let d = fetch(wrap(IVec2::new(lx + 1, ly + 1)));
+    let bottom = a + (b - a) * f.x;
+    let top = c + (d - c) * f.x;
+    bottom + (top - bottom) * f.y
+}
+
 pub fn autocorrelation(field: &[f32], size: usize, lag: usize) -> f32 {
     let mut num = 0.0;
     let mut den = 0.0;
@@ -214,9 +230,38 @@ mod tests {
         assert!(shader.contains("b * b * (3.0 - 2.0 * b)"));
         assert!(shader.contains("if (fx + fy <= 1.0)"));
         assert!(shader.contains("max(sqrt(s0 * s0 + s1 * s1 + s2 * s2), 1.0e-6)"));
-        assert!(shader.contains("rot * (world - ht_center(corner)) + off"));
+        assert!(shader.contains("rot * (world - centre) + off"));
         assert!(shader.contains("local - floor(local / ht.exemplar_size) * ht.exemplar_size"));
         assert!(shader.contains("hash % ht.exemplar_tiles"));
+        assert!(shader.contains("textureLoad(ht_flow, ht_flow_texel(centre), 0)"));
+        assert!(shader.contains("transpose(rot) * atlas_slope"));
+        assert!(shader.contains("dims / ht.exemplar_size"));
+    }
+
+    #[test]
+    fn bilinear_reproduces_a_linear_ramp_exactly() {
+        let dims = IVec2::new(16, 16);
+        let ramp = |p: IVec2| 0.5 * p.x as f32 + 0.25 * p.y as f32;
+        for t in [
+            Vec2::new(3.0, 4.0),
+            Vec2::new(3.5, 4.5),
+            Vec2::new(2.25, 9.75),
+        ] {
+            let got = hex_exemplar_bilinear(t, dims, &ramp);
+            let want = 0.5 * (t.x - 0.5) + 0.25 * (t.y - 0.5);
+            assert!((got - want).abs() < 1.0e-5, "at {t}: {got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn bilinear_wraps_across_the_exemplar_seam() {
+        let dims = IVec2::new(16, 16);
+        let edge = |p: IVec2| if p.x == 0 { 1.0 } else { 0.0 };
+        let at_seam = hex_exemplar_bilinear(Vec2::new(16.0, 0.5), dims, &edge);
+        assert!(
+            (at_seam - 0.5).abs() < 1.0e-5,
+            "seam blends texel 15 with texel 0"
+        );
     }
 
     #[test]

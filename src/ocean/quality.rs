@@ -18,7 +18,7 @@ pub struct WaterQualityConfig {
     pub hex_tiled_lean: bool,
     pub volumetric_underwater: bool,
     pub ocean_subd_max_level: u32,
-    pub vt_pool_tiles: usize,
+    pub vt_pool_px: usize,
 }
 
 impl WaterQualityConfig {
@@ -36,7 +36,7 @@ impl WaterQualityConfig {
                 hex_tiled_lean: false,
                 volumetric_underwater: false,
                 ocean_subd_max_level: 5,
-                vt_pool_tiles: 1024,
+                vt_pool_px: 1024,
             },
             WaterQuality::Console => Self {
                 swe_resolution: 512,
@@ -50,7 +50,7 @@ impl WaterQualityConfig {
                 hex_tiled_lean: true,
                 volumetric_underwater: false,
                 ocean_subd_max_level: 6,
-                vt_pool_tiles: 2048,
+                vt_pool_px: 2048,
             },
             WaterQuality::Pc => Self {
                 swe_resolution: 1024,
@@ -64,7 +64,7 @@ impl WaterQualityConfig {
                 hex_tiled_lean: true,
                 volumetric_underwater: true,
                 ocean_subd_max_level: 8,
-                vt_pool_tiles: 8192,
+                vt_pool_px: 8192,
             },
         }
     }
@@ -132,6 +132,12 @@ pub const FFT_SPECTRUM_BYTES: usize = 12;
 pub const FFT_PINGPONG_BYTES: usize = 48;
 pub const PREPASS_BYTES_PER_TEXEL: usize = 12;
 pub const VT_PAGE_BYTES: usize = 128 * 128 * 2;
+pub const VT_PAGE_STRIDE_PX: usize = 130;
+
+pub fn vt_pool_tile_count(pool_px: usize) -> usize {
+    let per_axis = (pool_px / VT_PAGE_STRIDE_PX).max(1);
+    per_axis * per_axis
+}
 
 pub fn vram_bytes(config: &WaterQualityConfig) -> usize {
     let swe = (config.swe_resolution * config.swe_resolution)
@@ -145,7 +151,7 @@ pub fn vram_bytes(config: &WaterQualityConfig) -> usize {
         0
     };
     let prepass = config.prepass_texels() * config.prepass_texels() * PREPASS_BYTES_PER_TEXEL;
-    let vt = config.vt_pool_tiles * VT_PAGE_BYTES;
+    let vt = vt_pool_tile_count(config.vt_pool_px) * VT_PAGE_BYTES;
     swe + surface + fft + prepass + vt
 }
 
@@ -168,7 +174,7 @@ mod tests {
             assert!(small.surface_wave_resolution <= big.surface_wave_resolution);
             assert!(small.prepass_scale <= big.prepass_scale);
             assert!(small.fft_resolution <= big.fft_resolution);
-            assert!(small.vt_pool_tiles <= big.vt_pool_tiles);
+            assert!(small.vt_pool_px <= big.vt_pool_px);
             assert!(small.ocean_subd_max_level <= big.ocean_subd_max_level);
             if small.waterfall_particles {
                 assert!(big.waterfall_particles);
@@ -215,8 +221,10 @@ mod tests {
         let fft = 128 * 128 * 60;
         let prepass = (1080.0 * 0.75) as usize;
         let prepass = prepass * prepass * 12;
-        let vt = 2048 * VT_PAGE_BYTES;
+        let vt = vt_pool_tile_count(2048) * VT_PAGE_BYTES;
         assert_eq!(vram_bytes(&console), swe + surface + fft + prepass + vt);
+        assert_eq!(vt_pool_tile_count(8192), 63 * 63);
+        assert_eq!(vt_pool_tile_count(1024), 7 * 7);
     }
 
     #[test]

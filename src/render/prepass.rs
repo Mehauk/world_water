@@ -33,7 +33,7 @@ pub fn unproject(
 }
 
 pub fn normal_from_gradient(gradient: Vec2) -> Vec3 {
-    vec3(-gradient.x, -gradient.y, 2.0).normalize()
+    vec3(-gradient.x, 1.0, -gradient.y).normalize()
 }
 
 fn hash2(x: i32, y: i32) -> f32 {
@@ -179,11 +179,11 @@ mod tests {
 
     #[test]
     fn a_flat_displacement_field_is_up() {
-        assert_eq!(normal_from_gradient(Vec2::ZERO), Vec3::Z);
+        assert_eq!(normal_from_gradient(Vec2::ZERO), Vec3::Y);
         let tilted = normal_from_gradient(Vec2::new(1.0, 0.0));
-        assert!(tilted.x < 0.0 && tilted.z > 0.0);
+        assert!(tilted.x < 0.0 && tilted.y > 0.0);
         let field = DisplacementField::new(UVec2::new(4, 4));
-        assert_eq!(field.normal_at(UVec2::new(2, 2)), Vec3::Z);
+        assert_eq!(field.normal_at(UVec2::new(2, 2)), Vec3::Y);
     }
 
     #[test]
@@ -192,9 +192,12 @@ mod tests {
         assert!(shader.contains("f32(h & 0xFFFFu) / 32768.0 - 1.0"));
         assert!(shader.contains("amplitude * wp_value_noise(advected * frequency)"));
         assert!(shader.contains("ndc * (wp.main_tan / wp.wide_tan) * 0.5 + vec2<f32>(0.5, 0.5)"));
-        assert!(shader.contains("normalize(vec3(-g.x, -g.y, 2.0))"));
-        assert!(shader.contains("((east - west) + (north - south)) * 0.5"));
-        assert!(shader.contains("grad + textureLoad(wp_particles, cell, 0).xy"));
+        assert!(shader.contains("let d = wp.near / ndc_depth;"));
+        assert!(shader.contains("wp_flow_texel(world.xz)"));
+        assert!(shader.contains("h_here * wp.fbm_gain + textureLoad(wp_particles, cell, 0).x"));
+        assert!(shader.contains("(east - west) / (2.0 * dh)"));
+        assert!(shader.contains("(north - south) / (2.0 * dh)"));
+        assert!(shader.contains("normalize(vec3(-gx, 1.0, -gz))"));
     }
 
     #[test]

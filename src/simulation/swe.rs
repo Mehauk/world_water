@@ -275,13 +275,15 @@ pub fn swe_create_particles(grid: &mut SWEGrid, particles: &mut SWEParticles) {
             if grid.wall_x[face] {
                 continue;
             }
-            let up = grid.index(x - 1, y);
+            let west = grid.index(x - 1, y);
             let u = grid.velocity[face].x;
-            let drops = grid.terrain[up] > grid.terrain[face] + step;
-            if !(drops && grid.depth[up] > SWE_WALL_EPSILON && u > 0.0) {
+            let up = if u >= 0.0 { west } else { face };
+            let down = if u >= 0.0 { face } else { west };
+            let drops = grid.terrain[up] > grid.terrain[down] + step;
+            if !(drops && grid.depth[up] > SWE_WALL_EPSILON && u != 0.0) {
                 continue;
             }
-            let flux = (u * dt * texel * grid.depth[up]).min(grid.depth[up] * texel * texel);
+            let flux = (u.abs() * dt * texel * grid.depth[up]).min(grid.depth[up] * texel * texel);
             let count = ((particles.spawn_debt_x[face] + flux) / volume) as usize;
             if particles.alive + count > SWE_PARTICLE_CAPACITY {
                 continue;
@@ -305,13 +307,15 @@ pub fn swe_create_particles(grid: &mut SWEGrid, particles: &mut SWEParticles) {
             if grid.wall_y[face] {
                 continue;
             }
-            let up = grid.index(x, y - 1);
+            let south = grid.index(x, y - 1);
             let v = grid.velocity[face].y;
-            let drops = grid.terrain[up] > grid.terrain[face] + step;
-            if !(drops && grid.depth[up] > SWE_WALL_EPSILON && v > 0.0) {
+            let up = if v >= 0.0 { south } else { face };
+            let down = if v >= 0.0 { face } else { south };
+            let drops = grid.terrain[up] > grid.terrain[down] + step;
+            if !(drops && grid.depth[up] > SWE_WALL_EPSILON && v != 0.0) {
                 continue;
             }
-            let flux = (v * dt * texel * grid.depth[up]).min(grid.depth[up] * texel * texel);
+            let flux = (v.abs() * dt * texel * grid.depth[up]).min(grid.depth[up] * texel * texel);
             let count = ((particles.spawn_debt_y[face] + flux) / volume) as usize;
             if particles.alive + count > SWE_PARTICLE_CAPACITY {
                 continue;
@@ -508,9 +512,11 @@ pub fn foam_generate(grid: &SWEGrid, foam: &[f32], params: &FoamParams) -> Vec<f
         for x in 0..grid.width {
             let cell = grid.index(x, y);
             let flow = grid.velocity[cell];
-            let shear = (grid.velocity[clamped(grid, x as i32, y as i32 + 1)].x - flow.x)
-                + (grid.velocity[clamped(grid, x as i32 + 1, y as i32)].y - flow.y);
-            let trap = foam_clamping_func(shear.abs(), params.trap_min, params.trap_max)
+            let shear = vec2(
+                grid.velocity[clamped(grid, x as i32, y as i32 + 1)].x - flow.x,
+                grid.velocity[clamped(grid, x as i32 + 1, y as i32)].y - flow.y,
+            );
+            let trap = foam_clamping_func(shear.length(), params.trap_min, params.trap_max)
                 * params.trap_scale;
             let eta = |x: i32, y: i32| {
                 grid.depth[clamped(grid, x, y)] + grid.terrain[clamped(grid, x, y)]
@@ -679,21 +685,53 @@ mod tests {
         let velocity = include_str!("../shaders/water/swe_velocity.wesl");
         assert!(velocity.contains("swe.gravity * swe.time_step / swe.texel"));
         assert!(velocity.contains("swe.time_step / max(depth, 0.01)"));
+        assert!(velocity.contains("swe_sample_u(u_back)"));
+        assert!(velocity.contains("swe_sample_v(v_back)"));
         assert!(height.contains("swe_wf_x[cell + 1u] == 0u"));
         assert!(height.contains("swe_wf_y[cell] == 0u"));
+        for source in [walls, height, velocity] {
+            assert!(source.contains("wind_x: f32"), "SweSim must be one struct");
+            assert!(source.contains("wind_y: f32"), "SweSim must be one struct");
+        }
         let particles = include_str!("../shaders/water/swe_particles.wesl");
         assert!(particles.contains("min(flux, up_depth * sim.texel * sim.texel)"));
-        assert!(particles.contains("swe_debt[face] + flux - f32(count) * sim.particle_volume"));
+        assert!(particles.contains("swe_debt[debt] + flux - f32(count) * sim.particle_volume"));
         assert!(particles.contains("sim.particle_volume * SWE_FIXED_SCALE"));
         assert!(particles.contains("depth * area + pool_h"));
+        assert!(particles.contains("abs(face_velocity)"));
+        assert!(particles.contains("if (u < 0.0)"));
+        assert!(particles.contains("if (v < 0.0)"));
+        assert!(particles.contains("atomicStore(&swe_args[SWE_ARG_ALIVE], kept)"));
+        assert!(particles.contains("atomicStore(&swe_args[SWE_ARG_KEPT], 0u)"));
+        assert!(particles.contains("swe_pos[slot] = swe_pos_next[slot]"));
         let foam = include_str!("../shaders/water/foam_sim.wesl");
         assert!(
             foam.contains(
                 "(min(maximum, intensity) - min(minimum, intensity)) / (maximum - minimum)"
             )
         );
+        assert!(foam.contains("foam_clamping_func(length(shear)"));
         assert!(foam.contains("abs(eta21 - eta11) > abs(eta11 - eta01)"));
         assert!(foam.contains("west + east + south + north - 4.0 * value"));
+    }
+
+    #[test]
+    fn a_rotational_vortex_still_foams() {
+        let mut grid = SWEGrid::new(16, 16, SWEParams::default());
+        grid.depth = vec![0.5; 256];
+        for y in 0..16 {
+            for x in 0..16 {
+                let cell = grid.index(x, y);
+                grid.velocity[cell] = vec2(y as f32 - 8.0, -(x as f32 - 8.0));
+            }
+        }
+        let foam = vec![0.0; 256];
+        let generated = foam_generate(&grid, &foam, &FoamParams::default());
+        let max_foam = generated.iter().fold(0.0f32, |m, f| m.max(*f));
+        assert!(
+            max_foam > 0.0,
+            "du/dy = -dv/dx cancels in a scalar sum but not in a norm"
+        );
     }
 
     #[test]

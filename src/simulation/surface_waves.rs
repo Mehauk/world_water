@@ -118,17 +118,28 @@ impl SurfaceWaveField {
         if self.domain != SurfaceWaveDomain::Toroidal {
             return;
         }
-        let dx = advance.x.rem_euclid(self.size as i32);
-        let dy = advance.y.rem_euclid(self.size as i32);
-        for strip in 0..dx {
-            let column = (self.offset.x - dx + strip).rem_euclid(self.size as i32) as usize;
+        let size = self.size as i32;
+        let strips_x = advance.x.abs().min(size);
+        let start_x = if advance.x > 0 {
+            offset.x - advance.x
+        } else {
+            offset.x
+        };
+        for strip in 0..strips_x {
+            let column = (start_x + strip).rem_euclid(size) as usize;
             for y in 0..self.size {
                 self.prev[y * self.size + column] = 0.0;
                 self.older[y * self.size + column] = 0.0;
             }
         }
-        for strip in 0..dy {
-            let row = (self.offset.y - dy + strip).rem_euclid(self.size as i32) as usize;
+        let strips_y = advance.y.abs().min(size);
+        let start_y = if advance.y > 0 {
+            offset.y - advance.y
+        } else {
+            offset.y
+        };
+        for strip in 0..strips_y {
+            let row = (start_y + strip).rem_euclid(size) as usize;
             for x in 0..self.size {
                 self.prev[row * self.size + x] = 0.0;
                 self.older[row * self.size + x] = 0.0;
@@ -225,6 +236,29 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_advance_clears_only_the_wrapped_strip() {
+        let mut field = SurfaceWaveField::new(16, SurfaceWaveParams::default());
+        field.domain = SurfaceWaveDomain::Toroidal;
+        field.stamp(2, 8, 1.0);
+        field.stamp(12, 8, 1.0);
+        field.set_offset(IVec2::new(-1, 0));
+        assert!(
+            field.sample(IVec2::new(15, 8)).abs() < 1.0e-6,
+            "the column that wrapped in from the front is cleared"
+        );
+        assert!(
+            field.sample(IVec2::new(2, 8)) > 0.5,
+            "a step back must not erase the grid"
+        );
+        assert!(field.sample(IVec2::new(12, 8)) > 0.5);
+        field.set_offset(IVec2::new(-17, 0));
+        assert!(
+            field.height().iter().all(|h| h.abs() < 1.0e-6),
+            "an advance of a full lap clears everything"
+        );
+    }
+
+    #[test]
     fn the_shader_mirrors_the_wave_update() {
         let shader = include_str!("../shaders/water/surface_wave.wesl");
         assert!(shader.contains(
@@ -234,6 +268,9 @@ mod tests {
         assert!(shader.contains("return here_value;"));
         assert!(shader.contains("cell + vec2<i32>(sw_sim.offset_x, sw_sim.offset_y)"));
         assert!(shader.contains("((cell.x % size) + size) % size"));
+        assert!(shader.contains("fn surface_wave_clear"));
+        assert!(shader.contains("d < strips"));
+        assert!(shader.contains("textureStore(sw_older_rw, cell"));
     }
 
     #[test]

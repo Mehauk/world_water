@@ -72,9 +72,11 @@ fn foam_generate(@builtin(global_invocation_id) gid: vec3<u32>) {
     let flow = textureLoad(foam_velocity, here, 0).xy;
     let north = vec2<i32>(gx, foam_clamp_y(gy + 1));
     let east = vec2<i32>(foam_clamp_x(gx + 1), gy);
-    let shear = (textureLoad(foam_velocity, north, 0).x - flow.x)
-        + (textureLoad(foam_velocity, east, 0).y - flow.y);
-    let trap = foam_clamping_func(abs(shear), foam_sim.trap_min, foam_sim.trap_max)
+    let shear = vec2<f32>(
+        textureLoad(foam_velocity, north, 0).x - flow.x,
+        textureLoad(foam_velocity, east, 0).y - flow.y,
+    );
+    let trap = foam_clamping_func(length(shear), foam_sim.trap_min, foam_sim.trap_max)
         * foam_sim.trap_scale;
     let eta11 = foam_eta(here);
     let eta01 = foam_eta(vec2<i32>(foam_clamp_x(gx - 1), gy));

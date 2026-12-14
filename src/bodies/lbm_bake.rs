@@ -61,7 +61,7 @@ pub fn lbm_equilibrium(h: f32, u: f32, v: f32, params: &LbmParams) -> [f32; 9] {
     f_eq
 }
 
-pub fn lbm_macroscopic(f: &[f32; 9]) -> (f32, f32, f32) {
+pub fn lbm_macroscopic(f: &[f32; 9], lattice_speed: f32) -> (f32, f32, f32) {
     let mut h = 0.0;
     let mut mx = 0.0;
     let mut my = 0.0;
@@ -73,7 +73,7 @@ pub fn lbm_macroscopic(f: &[f32; 9]) -> (f32, f32, f32) {
     if h.abs() < 1.0e-9 {
         return (0.0, 0.0, 0.0);
     }
-    (h, mx / h, my / h)
+    (h, lattice_speed * mx / h, lattice_speed * my / h)
 }
 
 pub fn lbm_stability_clamp(h: &mut f32, u: &mut f32, v: &mut f32, params: &LbmParams) {
@@ -219,15 +219,35 @@ impl LbmGrid {
         )
     }
 
+    fn free_slip_at(&self, x: i32, y: i32) -> bool {
+        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
+            return false;
+        }
+        let cell = self.index(x as usize, y as usize);
+        self.boundary[cell] == LbmBoundary::FreeSlip && !self.obstacle[cell]
+    }
+
     fn reflect_direction(&self, x: usize, y: usize, a: usize) -> usize {
-        let tx = x as i32 + LBM_D2Q9_E[a].x;
-        let ty = y as i32 + LBM_D2Q9_E[a].y;
+        let e = LBM_D2Q9_E[a];
+        let tx = x as i32 + e.x;
+        let ty = y as i32 + e.y;
         if tx < 0 || ty < 0 || tx >= self.width as i32 || ty >= self.height as i32 {
             return LBM_OPPOSITE[a];
         }
         let target = self.index(tx as usize, ty as usize);
         if self.boundary[target] == LbmBoundary::FreeSlip && !self.obstacle[target] {
-            if LBM_D2Q9_E[a].x != 0 {
+            if e.x != 0 && e.y != 0 {
+                let x_wall = self.free_slip_at(tx, y as i32);
+                let y_wall = self.free_slip_at(x as i32, ty);
+                if x_wall && !y_wall {
+                    return LBM_MIRROR_X[a];
+                }
+                if y_wall && !x_wall {
+                    return LBM_MIRROR_Y[a];
+                }
+                return LBM_OPPOSITE[a];
+            }
+            if e.x != 0 {
                 return LBM_MIRROR_X[a];
             }
             return LBM_MIRROR_Y[a];
@@ -305,8 +325,8 @@ impl LbmGrid {
                     LbmBoundary::Outflow => {
                         let f = self.f[cell];
                         let rho = self.outflow_depth.max(1.0e-3);
-                        let ux = 1.0 - (f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho;
-                        let uy = (f[2] + f[3] - f[7] - f[8]) / rho;
+                        let ux = (f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho - 1.0;
+                        let uy = (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux));
                         self.f[cell] = self.zou_he(cell, rho, ux, uy, [5, 4, 6]);
                     }
                     _ => {}
@@ -324,7 +344,7 @@ impl LbmGrid {
                 self.f[cell] = [0.0; 9];
                 continue;
             }
-            let (h, u, v) = lbm_macroscopic(&self.f[cell]);
+            let (h, u, v) = lbm_macroscopic(&self.f[cell], self.params.lattice_speed);
             if h <= 0.0 || !h.is_finite() {
                 self.depth[cell] = 0.0;
                 self.velocity[cell] = Vec2::ZERO;
@@ -359,7 +379,7 @@ pub struct LbmSimUniform {
     pub outflow_depth: f32,
     pub width: u32,
     pub height: u32,
-    pub pad0: u32,
+    pub region: u32,
     pub pad1: u32,
 }
 
@@ -376,9 +396,13 @@ impl LbmSimUniform {
             outflow_depth: grid.outflow_depth,
             width: grid.width as u32,
             height: grid.height as u32,
-            pad0: 0,
+            region: 0,
             pad1: 0,
         }
+    }
+
+    pub fn advance_region(&mut self) {
+        self.region += 1;
     }
 }
 
@@ -419,7 +443,7 @@ mod tests {
             let u = (pseudo_random(&mut seed) - 0.5) * 1.5;
             let v = (pseudo_random(&mut seed) - 0.5) * 1.5;
             let f_eq = lbm_equilibrium(h, u, v, &params);
-            let (h_back, u_back, v_back) = lbm_macroscopic(&f_eq);
+            let (h_back, u_back, v_back) = lbm_macroscopic(&f_eq, params.lattice_speed);
             assert!((h_back - h).abs() < 1.0e-4 * h.max(1.0), "mass drifted: {h} -> {h_back}");
             assert!((h_back * u_back - h * u).abs() < 1.0e-3, "x momentum drifted");
             assert!((h_back * v_back - h * v).abs() < 1.0e-3, "y momentum drifted");
@@ -429,8 +453,87 @@ mod tests {
     #[test]
     fn dry_cells_stay_dry() {
         let f = [0.0f32; 9];
-        let (h, u, v) = lbm_macroscopic(&f);
+        let (h, u, v) = lbm_macroscopic(&f, 1.0);
         assert_eq!((h, u, v), (0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn macroscopic_undoes_the_lattice_speed_scaling() {
+        let params = LbmParams {
+            lattice_speed: 2.0,
+            ..default()
+        };
+        let f_eq = lbm_equilibrium(0.1, 0.04, -0.02, &params);
+        let (h, u, v) = lbm_macroscopic(&f_eq, params.lattice_speed);
+        assert!((h - 0.1).abs() < 1.0e-5, "mass: {h}");
+        assert!(
+            (u - 0.04).abs() < 1.0e-4,
+            "x velocity came back in lattice units: {u}"
+        );
+        assert!(
+            (v + 0.02).abs() < 1.0e-4,
+            "y velocity came back in lattice units: {v}"
+        );
+    }
+
+    #[test]
+    fn the_outflow_recovers_a_diagonal_velocity() {
+        let mut grid = LbmGrid::new(8, 8, LbmParams::default());
+        for y in 0..grid.height {
+            let cell = grid.index(grid.width - 1, y);
+            grid.boundary[cell] = LbmBoundary::Outflow;
+        }
+        let (h, ux, uy) = (0.05f32, 0.03f32, 0.012f32);
+        let f_eq = lbm_equilibrium(h, ux, uy, &grid.params);
+        for y in 0..grid.height {
+            let cell = grid.index(grid.width - 1, y);
+            grid.f[cell] = f_eq;
+            grid.depth[cell] = h;
+            grid.velocity[cell] = vec2(ux, uy);
+        }
+        grid.outflow_depth = h;
+        grid.apply_boundaries();
+        let (h_back, u_back, v_back) = lbm_macroscopic(&grid.f[grid.index(7, 4)], 1.0);
+        assert!((h_back - h).abs() < 1.0e-5, "mass: {h_back}");
+        assert!(
+            (u_back - ux).abs() < 1.0e-4,
+            "the outflow must drain east, not suck: {u_back}"
+        );
+        assert!(
+            (v_back - uy).abs() < 1.0e-4,
+            "the transverse velocity must survive: {v_back}"
+        );
+    }
+
+    #[test]
+    fn a_diagonal_reflects_off_the_wall_it_actually_faces() {
+        let mut grid = LbmGrid::new(8, 8, LbmParams::default());
+        for x in 0..grid.width {
+            let cell = grid.index(x, 7);
+            grid.boundary[cell] = LbmBoundary::FreeSlip;
+        }
+        assert_eq!(grid.reflect_direction(3, 6, 2), LBM_MIRROR_Y[2]);
+        assert_eq!(grid.reflect_direction(3, 6, 4), LBM_MIRROR_Y[4]);
+        assert_eq!(grid.reflect_direction(3, 6, 3), LBM_MIRROR_Y[3]);
+
+        let mut grid = LbmGrid::new(8, 8, LbmParams::default());
+        for y in 0..grid.height {
+            let cell = grid.index(7, y);
+            grid.boundary[cell] = LbmBoundary::FreeSlip;
+        }
+        assert_eq!(grid.reflect_direction(6, 3, 2), LBM_MIRROR_X[2]);
+        assert_eq!(grid.reflect_direction(6, 3, 8), LBM_MIRROR_X[8]);
+
+        let mut grid = LbmGrid::new(8, 8, LbmParams::default());
+        for i in 0..grid.width {
+            let cell = grid.index(i, 7);
+            grid.boundary[cell] = LbmBoundary::FreeSlip;
+        }
+        for i in 0..grid.height {
+            let cell = grid.index(7, i);
+            grid.boundary[cell] = LbmBoundary::FreeSlip;
+        }
+        assert_eq!(grid.reflect_direction(6, 6, 2), LBM_OPPOSITE[2]);
     }
 
     #[test]
@@ -621,6 +724,7 @@ mod tests {
             "outflow_depth",
             "width",
             "height",
+            "region",
         ] {
             assert!(source.contains(&format!("{field}:")), "{field} missing");
         }

@@ -76,7 +76,7 @@ var swe_depth_out: texture_storage_2d<r32float, write>;
 var swe_velocity_out: texture_storage_2d<rg32float, write>;
 
 fn swe_face_flux(up_depth: f32, face_velocity: f32) -> f32 {
-    let flux = face_velocity * sim.time_step * sim.texel * up_depth;
+    let flux = abs(face_velocity) * sim.time_step * sim.texel * up_depth;
     return min(flux, up_depth * sim.texel * sim.texel);
 }
 
@@ -85,6 +85,34 @@ fn swe_spawn_run(base: u32, count: u32, origin: vec3<f32>, drift: vec3<f32>) {
         swe_pos[base + k] = vec4<f32>(origin, 1.0);
         swe_vel[base + k] = vec4<f32>(drift, 0.0);
     }
+}
+
+fn swe_waterfall(
+    face: u32,
+    debt: u32,
+    blocked: bool,
+    u: f32,
+    up_depth: f32,
+    up_terrain: f32,
+    down_terrain: f32,
+    origin: vec3<f32>,
+    drift: vec3<f32>,
+) -> vec2<f32> {
+    let drops = up_terrain > down_terrain + sim.step_height;
+    if (blocked || !(drops && up_depth > SWE_WALL_EPSILON && u != 0.0)) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    let flux = swe_face_flux(up_depth, u);
+    let count = u32((swe_debt[debt] + flux) / sim.particle_volume);
+    let base = atomicAdd(&swe_args[SWE_ARG_ALIVE], count);
+    if (base + count > sim.max_particles) {
+        atomicSub(&swe_args[SWE_ARG_ALIVE], count);
+        return vec2<f32>(0.0, 0.0);
+    }
+    swe_debt[debt] = swe_debt[debt] + flux - f32(count) * sim.particle_volume;
+    let surface = up_terrain + up_depth - flux / (sim.texel * sim.texel);
+    swe_spawn_run(base, count, origin, drift);
+    return vec2<f32>(flux / (sim.texel * sim.texel), 1.0);
 }
 
 @compute @workgroup_size(8, 8)
@@ -104,46 +132,55 @@ fn swe_particles_create(@builtin(global_invocation_id) gid: vec3<u32>) {
         let face = cell + 1u;
         let east = vec2<i32>(gx + 1, gy);
         let u = textureLoad(swe_velocity, east, 0).x;
-        let drops = up_terrain > textureLoad(swe_terrain, east, 0).x + sim.step_height;
-        var wf = 0u;
-        if (swe_walls[face] & SWE_WALL_X) == 0u && drops && up_depth > SWE_WALL_EPSILON && u > 0.0 {
-            let flux = swe_face_flux(up_depth, u);
-            let count = u32((swe_debt[face] + flux) / sim.particle_volume);
-            let base = atomicAdd(&swe_args[SWE_ARG_ALIVE], count);
-            if (base + count <= sim.max_particles) {
-                wf = 1u;
-                drain = drain + flux / (sim.texel * sim.texel);
-                swe_debt[face] = swe_debt[face] + flux - f32(count) * sim.particle_volume;
-                let surface = up_terrain + up_depth - flux / (sim.texel * sim.texel);
-                swe_spawn_run(base, count, vec3<f32>(f32(gid.x + 1u) * sim.texel, f32(gid.y) * sim.texel, surface), vec3<f32>(u, 0.0, 0.0));
-            } else {
-                atomicSub(&swe_args[SWE_ARG_ALIVE], count);
-            }
+        if (u >= 0.0) {
+            let blocked = (swe_walls[face] & SWE_WALL_X) != 0u;
+            let down = textureLoad(swe_terrain, east, 0).x;
+            let origin = vec3<f32>(f32(gid.x + 1u) * sim.texel, f32(gid.y) * sim.texel, 0.0);
+            let result = swe_waterfall(face, face, blocked, u, up_depth, up_terrain, down, origin, vec3<f32>(u, 0.0, 0.0));
+            drain = drain + result.x;
+            swe_wf_x[face] = u32(result.y);
         }
-        swe_wf_x[face] = wf;
+    }
+    if (gid.x > 0u) {
+        let face = cell;
+        let u = textureLoad(swe_velocity, here, 0).x;
+        if (u < 0.0) {
+            let blocked = (swe_walls[face] & SWE_WALL_X) != 0u;
+            let west = vec2<i32>(gx - 1, gy);
+            let down = textureLoad(swe_terrain, west, 0).x;
+            let origin = vec3<f32>(f32(gid.x) * sim.texel, f32(gid.y) * sim.texel, 0.0);
+            let result = swe_waterfall(face, face, blocked, u, up_depth, up_terrain, down, origin, vec3<f32>(u, 0.0, 0.0));
+            drain = drain + result.x;
+            swe_wf_x[face] = u32(result.y);
+        }
     }
     if (gid.y + 1u < sim.height) {
         let face = cell + sim.width;
+        let debt = cells + face;
         let north = vec2<i32>(gx, gy + 1);
         let v = textureLoad(swe_velocity, north, 0).y;
-        let drops = up_terrain > textureLoad(swe_terrain, north, 0).x + sim.step_height;
-        var wf = 0u;
-        if (swe_walls[face] & SWE_WALL_Y) == 0u && drops && up_depth > SWE_WALL_EPSILON && v > 0.0 {
-            let flux = swe_face_flux(up_depth, v);
-            let debt = cells + face;
-            let count = u32((swe_debt[debt] + flux) / sim.particle_volume);
-            let base = atomicAdd(&swe_args[SWE_ARG_ALIVE], count);
-            if (base + count <= sim.max_particles) {
-                wf = 1u;
-                drain = drain + flux / (sim.texel * sim.texel);
-                swe_debt[debt] = swe_debt[debt] + flux - f32(count) * sim.particle_volume;
-                let surface = up_terrain + up_depth - flux / (sim.texel * sim.texel);
-                swe_spawn_run(base, count, vec3<f32>(f32(gid.x) * sim.texel, f32(gid.y + 1u) * sim.texel, surface), vec3<f32>(0.0, v, 0.0));
-            } else {
-                atomicSub(&swe_args[SWE_ARG_ALIVE], count);
-            }
+        if (v >= 0.0) {
+            let blocked = (swe_walls[face] & SWE_WALL_Y) != 0u;
+            let down = textureLoad(swe_terrain, north, 0).x;
+            let origin = vec3<f32>(f32(gid.x) * sim.texel, f32(gid.y + 1u) * sim.texel, 0.0);
+            let result = swe_waterfall(face, debt, blocked, v, up_depth, up_terrain, down, origin, vec3<f32>(0.0, v, 0.0));
+            drain = drain + result.x;
+            swe_wf_y[face] = u32(result.y);
         }
-        swe_wf_y[face] = wf;
+    }
+    if (gid.y > 0u) {
+        let face = cell;
+        let debt = cells + face;
+        let v = textureLoad(swe_velocity, here, 0).y;
+        if (v < 0.0) {
+            let blocked = (swe_walls[face] & SWE_WALL_Y) != 0u;
+            let south = vec2<i32>(gx, gy - 1);
+            let down = textureLoad(swe_terrain, south, 0).x;
+            let origin = vec3<f32>(f32(gid.x) * sim.texel, f32(gid.y) * sim.texel, 0.0);
+            let result = swe_waterfall(face, debt, blocked, v, up_depth, up_terrain, down, origin, vec3<f32>(0.0, v, 0.0));
+            drain = drain + result.x;
+            swe_wf_y[face] = u32(result.y);
+        }
     }
     textureStore(swe_depth_out, here, vec4<f32>(max(up_depth - drain, 0.0), 0.0, 0.0, 0.0));
 }
@@ -223,6 +260,23 @@ fn swe_particles_compact(@builtin(global_invocation_id) gid: vec3<u32>) {
     let kept = atomicAdd(&swe_args[SWE_ARG_KEPT], 1u);
     swe_pos_next[kept] = p;
     swe_vel_next[kept] = swe_vel[slot];
+}
+
+@compute @workgroup_size(64)
+fn swe_particles_resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let slot = gid.x;
+    if (slot >= atomicLoad(&swe_args[SWE_ARG_KEPT])) {
+        return;
+    }
+    swe_pos[slot] = swe_pos_next[slot];
+    swe_vel[slot] = swe_vel_next[slot];
+}
+
+@compute @workgroup_size(1)
+fn swe_particles_fold(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let kept = atomicLoad(&swe_args[SWE_ARG_KEPT]);
+    atomicStore(&swe_args[SWE_ARG_ALIVE], kept);
+    atomicStore(&swe_args[SWE_ARG_KEPT], 0u);
 }
 
 @compute @workgroup_size(1)

@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use bevy_shader_kit::compose_wesl;
 use bevy_shader_kit::discovery::collect_shaders;
-use bevy_shader_kit::test_utils::{MultiRootResolver, validate_shader_tree};
+use bevy_shader_kit::test_utils::{MultiRootResolver, transpile_with_defs, validate_shader_tree};
+use world_water::water_blueprint;
 
 fn manifest(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(name)
@@ -70,4 +72,119 @@ fn every_self_contained_library_validates_as_wgsl() {
         );
     }
     report.unwrap();
+}
+
+fn water_defs(fft: bool, body_foam: bool) -> Vec<(&'static str, bool)> {
+    vec![
+        ("WATER_FOAM", true),
+        ("WATER_OPTICS", true),
+        ("WATER_RIPPLES", true),
+        ("WATER_BODY_FOAM", body_foam),
+        ("WATER_DETAIL", true),
+        ("WATER_DYE", true),
+        ("WATER_CAUSTICS", true),
+        ("WATER_REFRACT", true),
+        ("WATER_FFT", fft),
+        ("WATER_COAST", true),
+        ("DEPTH_PREPASS", true),
+        ("VERTEX_POSITIONS", true),
+        ("VERTEX_NORMALS", true),
+    ]
+}
+
+#[test]
+fn the_composed_water_fragment_shader_validates_as_wgsl() {
+    for (fft, body_foam) in [(false, false), (true, true)] {
+        let (resolver, _) = shader_tree();
+        let composed = compose_wesl(&water_blueprint(), &[]);
+        let resolver =
+            resolver.with_overlay("world_water::shaders::composed", composed.source.clone());
+        let defs = water_defs(fft, body_foam);
+        resolver
+            .validate_with_defs("world_water", "shaders/composed", &composed.source, &defs)
+            .unwrap_or_else(|error| {
+                panic!("the composed water shader (fft {fft}) failed WGSL validation:\n{error}")
+            });
+        let wgsl = transpile_with_defs(&resolver, "world_water", "shaders/composed", &defs, true)
+            .expect("the composed water shader transpiles");
+        assert!(
+            wgsl.contains("prepass_depth"),
+            "DEPTH_PREPASS must keep the depth probe"
+        );
+        assert!(
+            wgsl.contains("foam_web"),
+            "WATER_FOAM must keep the foam pattern"
+        );
+        assert_eq!(
+            wgsl.contains("fft_surface"),
+            fft,
+            "the FFT surface branch must follow WATER_FFT"
+        );
+        assert_eq!(
+            wgsl.contains("volume_sample_world"),
+            body_foam,
+            "the body SDF branch must follow WATER_BODY_FOAM"
+        );
+    }
+}
+
+#[test]
+fn the_water_vertex_shader_validates_as_wgsl() {
+    let source = include_str!("../src/shaders/water/water_vertex.wesl");
+    for fft in [false, true] {
+        let (resolver, _) = shader_tree();
+        let defs = water_defs(fft, false);
+        resolver
+            .validate_with_defs("world_water", "shaders/water/water_vertex", source, &defs)
+            .unwrap_or_else(|error| {
+                panic!("water_vertex.wesl (fft {fft}) failed WGSL validation:\n{error}")
+            });
+        let wgsl = transpile_with_defs(
+            &resolver,
+            "world_water",
+            "shaders/water/water_vertex",
+            &defs,
+            true,
+        )
+        .expect("the water vertex shader transpiles");
+        assert!(
+            wgsl.contains("terrain_height_at"),
+            "VERTEX_POSITIONS must keep the terrain clamp"
+        );
+        assert_eq!(
+            wgsl.contains("fft_vertex_displacement"),
+            fft,
+            "the FFT displacement branch must follow WATER_FFT"
+        );
+        assert_eq!(
+            wgsl.contains("swell_offset"),
+            !fft,
+            "the Gerstner branch must be taken only without WATER_FFT"
+        );
+    }
+}
+
+#[test]
+fn the_underwater_post_process_shader_validates_as_wgsl() {
+    let (resolver, _) = shader_tree();
+    let source = include_str!("../src/shaders/post_process/underwater.wesl");
+    resolver
+        .validate("world_water", "shaders/post_process/underwater", source)
+        .unwrap_or_else(|error| panic!("underwater.wesl failed WGSL validation:\n{error}"));
+    let wgsl = transpile_with_defs(
+        &resolver,
+        "world_water",
+        "shaders/post_process/underwater",
+        &[],
+        true,
+    )
+    .expect("the underwater shader transpiles");
+    assert!(
+        wgsl.contains("beer_lambert_in_scatter"),
+        "the in-scatter integral must survive transpilation"
+    );
+    assert!(
+        wgsl.contains("swell_height"),
+        "the lens waterline must track the swell set"
+    );
 }

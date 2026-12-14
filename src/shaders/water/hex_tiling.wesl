@@ -24,6 +24,9 @@ var ht_exemplar: texture_2d_array<f32>;
 @group(0) @binding(3)
 var ht_out: texture_storage_2d<r32float, write>;
 
+@group(0) @binding(4)
+var ht_out_slope: texture_storage_2d<rg16float, write>;
+
 struct HexTriangle {
     c0: vec2<i32>,
     c1: vec2<i32>,
@@ -104,16 +107,54 @@ fn ht_flow_texel(world_xy: vec2<f32>) -> vec2<i32> {
     );
 }
 
-fn ht_sample(corner: vec2<i32>, world: vec2<f32>, rot: mat2x2<f32>) -> f32 {
+fn ht_wrap_texel(p: vec2<i32>, dims: vec2<i32>) -> vec2<i32> {
+    return vec2<i32>(((p.x % dims.x) + dims.x) % dims.x, ((p.y % dims.y) + dims.y) % dims.y);
+}
+
+fn ht_exemplar_bilinear(texels: vec2<f32>, tile: i32) -> f32 {
+    let dims = vec2<i32>(textureDimensions(ht_exemplar));
+    let pos = texels - vec2<f32>(0.5);
+    let lo = floor(pos);
+    let f = pos - lo;
+    let lx = i32(lo.x);
+    let ly = i32(lo.y);
+    let a = textureLoad(ht_exemplar, ht_wrap_texel(vec2<i32>(lx, ly), dims), tile, 0).x;
+    let b = textureLoad(ht_exemplar, ht_wrap_texel(vec2<i32>(lx + 1, ly), dims), tile, 0).x;
+    let c = textureLoad(ht_exemplar, ht_wrap_texel(vec2<i32>(lx, ly + 1), dims), tile, 0).x;
+    let d = textureLoad(ht_exemplar, ht_wrap_texel(vec2<i32>(lx + 1, ly + 1), dims), tile, 0).x;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+struct HexSample {
+    height: f32,
+    slope: vec2<f32>,
+}
+
+fn ht_sample(corner: vec2<i32>, world: vec2<f32>) -> HexSample {
     let hash = ht_tile_id(corner);
-    let tile = hash % ht.exemplar_tiles;
+    let tile = i32(hash % ht.exemplar_tiles);
     let off = vec2<f32>(
         f32((hash >> 4u) % 1024u) / 1024.0,
         f32((hash >> 14u) % 1024u) / 1024.0,
     ) * ht.exemplar_size;
-    let local = rot * (world - ht_center(corner)) + off;
+    let centre = ht_center(corner);
+    let flow = textureLoad(ht_flow, ht_flow_texel(centre), 0).xy;
+    let theta = atan2(flow.y, flow.x) * ht.flow_gain;
+    let c = cos(-theta);
+    let s = sin(-theta);
+    let rot = mat2x2<f32>(c, s, -s, c);
+    let local = rot * (world - centre) + off;
     let wrapped = local - floor(local / ht.exemplar_size) * ht.exemplar_size;
-    return textureLoad(ht_exemplar, vec2<i32>(i32(wrapped.x), i32(wrapped.y)), i32(tile), 0).x;
+    let dims = vec2<f32>(vec2<i32>(textureDimensions(ht_exemplar)));
+    let per_metre = dims / ht.exemplar_size;
+    let texels = wrapped * per_metre;
+    let height = ht_exemplar_bilinear(texels, tile);
+    let gx = (ht_exemplar_bilinear(texels + vec2<f32>(1.0, 0.0), tile)
+        - ht_exemplar_bilinear(texels - vec2<f32>(1.0, 0.0), tile)) * 0.5;
+    let gy = (ht_exemplar_bilinear(texels + vec2<f32>(0.0, 1.0), tile)
+        - ht_exemplar_bilinear(texels - vec2<f32>(0.0, 1.0), tile)) * 0.5;
+    let atlas_slope = vec2<f32>(gx, gy) * per_metre;
+    return HexSample(height, transpose(rot) * atlas_slope);
 }
 
 @compute @workgroup_size(8, 8)
@@ -124,13 +165,15 @@ fn hex_tiling_displace(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cell = vec2<i32>(vec2<u32>(gid.x, gid.y));
     let world = vec2<f32>(vec2<u32>(gid.x, gid.y)) * ht.texel + vec2<f32>(ht.origin_x, ht.origin_y);
     let tri = ht_lattice(world);
-    let flow = textureLoad(ht_flow, ht_flow_texel(world), 0).xy;
-    let theta = atan2(flow.y, flow.x) * ht.flow_gain;
-    let c = cos(-theta);
-    let s = sin(-theta);
-    let rot = mat2x2<f32>(c, s, -s, c);
-    let sum = tri.w0 * ht_sample(tri.c0, world, rot)
-        + tri.w1 * ht_sample(tri.c1, world, rot)
-        + tri.w2 * ht_sample(tri.c2, world, rot);
-    textureStore(ht_out, cell, vec4<f32>(sum, 0.0, 0.0, 0.0));
+    let corners = array<vec2<i32>, 3>(tri.c0, tri.c1, tri.c2);
+    let weights = array<f32, 3>(tri.w0, tri.w1, tri.w2);
+    var height = 0.0;
+    var slope = vec2<f32>(0.0);
+    for (var k: u32 = 0u; k < 3u; k = k + 1u) {
+        let s = ht_sample(corners[k], world);
+        height += weights[k] * s.height;
+        slope += weights[k] * s.slope;
+    }
+    textureStore(ht_out, cell, vec4<f32>(height, 0.0, 0.0, 0.0));
+    textureStore(ht_out_slope, cell, vec4<f32>(slope.x, slope.y, 0.0, 0.0));
 }

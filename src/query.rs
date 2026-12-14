@@ -9,7 +9,7 @@ pub const GRAVITY: f32 = 9.81;
 pub const SURFACE_WAVE_RANGE: f32 = 40.0;
 pub const SPRAY_SPEED: f32 = 1.0;
 pub const STAMP_MIN: f32 = 0.01;
-const NORMAL_EPS: f32 = 0.5;
+const MIN_NORMAL_UP: f32 = 1.0e-3;
 const PITCH_RATE: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -38,39 +38,29 @@ impl WaterQuery {
         self.layers.push(Box::new(layer));
     }
 
-    fn height(&self, world: Vec2) -> f32 {
-        self.layers
-            .iter()
-            .filter_map(|layer| layer(world))
-            .map(|sample| sample.surface)
-            .sum()
-    }
-
     pub fn sample(&self, world: Vec2) -> Option<WaterSample> {
         let mut surface = 0.0;
         let mut velocity = Vec3::ZERO;
         let mut depth = f32::MAX;
+        let mut slope = Vec2::ZERO;
         let mut body: Option<WaterBodyId> = None;
         for layer in &self.layers {
             if let Some(sample) = layer(world) {
                 surface += sample.surface;
                 velocity += sample.velocity;
                 depth = depth.min(sample.depth);
+                if sample.normal.y > MIN_NORMAL_UP {
+                    slope += vec2(-sample.normal.x, -sample.normal.z) / sample.normal.y;
+                }
                 if body.is_none() {
                     body = Some(sample.body);
                 }
             }
         }
         let body = body?;
-        let gx = (self.height(world + Vec2::X * NORMAL_EPS)
-            - self.height(world - Vec2::X * NORMAL_EPS))
-            / (2.0 * NORMAL_EPS);
-        let gz = (self.height(world + Vec2::Y * NORMAL_EPS)
-            - self.height(world - Vec2::Y * NORMAL_EPS))
-            / (2.0 * NORMAL_EPS);
         Some(WaterSample {
             surface,
-            normal: vec3(-gx, 2.0, -gz).normalize(),
+            normal: vec3(-slope.x, 1.0, -slope.y).normalize(),
             velocity,
             depth,
             body,
@@ -229,6 +219,53 @@ mod tests {
         assert!((diving.0 - 5.0).abs() < 1.0e-5);
         assert_eq!(diving.1, WaterBodyId(3));
         assert!(submerged_at(vec3(0.0, 45.0, 0.0), &query).is_none());
+    }
+
+    #[test]
+    fn the_sampled_normal_comes_from_the_layers_not_a_re_sample() {
+        let mut query = WaterQuery::new();
+        query.push(|_| {
+            Some(WaterSample {
+                surface: 0.0,
+                normal: vec3(-0.5, 1.0, 0.25).normalize(),
+                velocity: Vec3::ZERO,
+                depth: 2.0,
+                body: WaterBodyId::OCEAN,
+            })
+        });
+        let sample = query
+            .sample(Vec2::new(3.0, 4.0))
+            .expect("one layer of water");
+        assert!(
+            sample.normal.x < -0.4 && sample.normal.z > 0.15 && sample.normal.y > 0.8,
+            "the layer's own lean survives: {:?}",
+            sample.normal
+        );
+        let mut two_layers = WaterQuery::new();
+        two_layers.push(|_| {
+            Some(WaterSample {
+                surface: 0.0,
+                normal: vec3(-0.25, 1.0, 0.0).normalize(),
+                velocity: Vec3::ZERO,
+                depth: 2.0,
+                body: WaterBodyId::OCEAN,
+            })
+        });
+        two_layers.push(|_| {
+            Some(WaterSample {
+                surface: 0.1,
+                normal: vec3(-0.25, 1.0, 0.0).normalize(),
+                velocity: Vec3::ZERO,
+                depth: 1.0,
+                body: WaterBodyId::OCEAN,
+            })
+        });
+        let stacked = two_layers.sample(Vec2::ZERO).expect("two layers of water");
+        assert!(
+            stacked.normal.x < -0.4,
+            "stacked slopes add: {:?}",
+            stacked.normal
+        );
     }
 
     #[test]

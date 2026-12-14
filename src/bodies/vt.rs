@@ -172,6 +172,26 @@ pub fn vt_world_tile_at(world_pos: Vec2, lod: u8) -> IVec2 {
     )
 }
 
+pub fn vt_tile_uv(world: Vec2, lod: u8) -> Vec2 {
+    let scaled = world / vt_tile_world_size(lod);
+    scaled - scaled.floor()
+}
+
+pub fn vt_bilinear_taps(uv: Vec2) -> (UVec2, Vec2) {
+    let inner = VT_TILE_INNER as f32;
+    let f = (uv * inner).clamp(Vec2::splat(0.5), Vec2::splat(inner - 1.5));
+    let lower = f.floor();
+    (UVec2::new(lower.x as u32, lower.y as u32), f - lower)
+}
+
+pub fn vt_nearest_texel(uv: Vec2) -> UVec2 {
+    let inner = VT_TILE_INNER as f32;
+    let index = (uv * inner)
+        .floor()
+        .clamp(Vec2::ZERO, Vec2::splat(inner - 1.0));
+    UVec2::new(index.x as u32, index.y as u32)
+}
+
 pub fn vt_dry_count(values: [f32; 4]) -> u32 {
     values.iter().filter(|&&value| value <= 0.0).count() as u32
 }
@@ -527,6 +547,47 @@ mod tests {
     }
 
     #[test]
+    fn tile_uv_wraps_once_per_lod_tile() {
+        assert_eq!(vt_tile_uv(Vec2::new(64.0, 32.0), 0), Vec2::new(0.5, 0.25));
+        assert_eq!(vt_tile_uv(Vec2::new(128.0, 0.0), 0), Vec2::ZERO);
+        assert_eq!(vt_tile_uv(Vec2::new(128.0, 0.0), 1), Vec2::new(0.5, 0.0));
+        assert_eq!(vt_tile_uv(Vec2::new(256.0, 0.0), 1), Vec2::ZERO);
+        assert_eq!(vt_tile_uv(Vec2::new(384.0, 0.0), 1), Vec2::new(0.5, 0.0));
+        assert_eq!(
+            vt_tile_uv(Vec2::new(-1.0, 0.0), 0),
+            Vec2::new(127.0 / 128.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn bilinear_taps_inset_by_half_a_texel() {
+        let (lower, blend) = vt_bilinear_taps(Vec2::ZERO);
+        assert_eq!(lower, UVec2::new(0, 0));
+        assert_eq!(blend, Vec2::splat(0.5));
+        let (lower, blend) = vt_bilinear_taps(Vec2::splat(1.0));
+        assert_eq!(lower, UVec2::new(VT_TILE_INNER - 2, VT_TILE_INNER - 2));
+        assert_eq!(blend, Vec2::splat(0.5));
+        let (lower, blend) = vt_bilinear_taps(Vec2::splat(0.5));
+        assert_eq!(lower, UVec2::new(64, 64));
+        assert_eq!(blend, Vec2::ZERO);
+        for i in 0..=64 {
+            let (lower, _) = vt_bilinear_taps(Vec2::splat(i as f32 / 64.0));
+            assert!(
+                lower.x + 1 < VT_TILE_INNER,
+                "upper tap stays inside the inner region"
+            );
+        }
+    }
+
+    #[test]
+    fn nearest_texel_never_blends_across_texels() {
+        assert_eq!(vt_nearest_texel(Vec2::ZERO), UVec2::new(0, 0));
+        assert_eq!(vt_nearest_texel(Vec2::splat(1.0)), UVec2::new(127, 127));
+        assert_eq!(vt_nearest_texel(Vec2::new(0.5, 0.25)), UVec2::new(64, 32));
+        assert_eq!(vt_nearest_texel(Vec2::new(0.9999, 0.0)), UVec2::new(127, 0));
+    }
+
+    #[test]
     fn vat_entry_texels_round_trip() {
         let entries = [
             VatEntry::EMPTY,
@@ -578,6 +639,26 @@ mod tests {
             assert_eq!(vat.lookup(Vec2::new(x, y)), entry);
         }
         assert!(vat.lookup(Vec2::new(800.0, 600.0)).is_empty());
+        let corners = [
+            (576.0, 576.0),
+            (704.0, 576.0),
+            (576.0, 704.0),
+            (704.0, 704.0),
+        ];
+        let uvs: Vec<Vec2> = corners
+            .iter()
+            .map(|(x, y)| vt_tile_uv(Vec2::new(*x, *y), 1))
+            .collect();
+        assert_eq!(
+            uvs,
+            vec![
+                Vec2::new(0.25, 0.25),
+                Vec2::new(0.75, 0.25),
+                Vec2::new(0.25, 0.75),
+                Vec2::new(0.75, 0.75),
+            ],
+            "the four lod0 slots sample four distinct quarters of the lod1 tile"
+        );
     }
 
     #[test]
@@ -631,6 +712,26 @@ mod tests {
     fn the_shader_clip_counts_four_dry_taps() {
         let source = include_str!("../shaders/water/vt.wesl");
         assert!(source.contains("vt_dry_count(taps.values) == 4u"));
+    }
+
+    #[test]
+    fn the_shader_samples_material_ids_with_the_nearest_texel() {
+        let source = include_str!("../shaders/water/vt.wesl");
+        let body = source
+            .split("fn vt_sample_material_id")
+            .nth(1)
+            .expect("material sampler present")
+            .split("\nfn ")
+            .next()
+            .expect("material sampler body");
+        assert!(
+            body.contains("vt_nearest("),
+            "material ids must come from one texel"
+        );
+        assert!(
+            !body.contains("vt_bilinear("),
+            "interpolating ids blends body ids"
+        );
     }
 
     #[test]

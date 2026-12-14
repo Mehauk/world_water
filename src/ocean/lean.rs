@@ -73,8 +73,10 @@ impl LeanMoments {
     }
 
     pub fn blend(tiles: &[(Self, f32)]) -> Self {
+        let total: f32 = tiles.iter().map(|(_, w)| w).sum();
         let squares: f32 = tiles.iter().map(|(_, w)| w * w).sum();
-        let norm = squares.sqrt().max(1.0e-6);
+        let mean_norm = total.max(1.0e-6);
+        let cov_norm = squares.max(1.0e-6);
         let mut out = Self {
             bx: 0.0,
             by: 0.0,
@@ -83,13 +85,17 @@ impl LeanMoments {
             mxy: 0.0,
         };
         for (tile, w) in tiles {
-            let n = w / norm;
-            out.bx += n * tile.bx;
-            out.by += n * tile.by;
-            out.mxx += n * n * tile.mxx;
-            out.myy += n * n * tile.myy;
-            out.mxy += n * n * tile.mxy;
+            let m = w / mean_norm;
+            let n2 = (w * w) / cov_norm;
+            out.bx += m * tile.bx;
+            out.by += m * tile.by;
+            out.mxx += n2 * (tile.mxx - tile.bx * tile.bx);
+            out.myy += n2 * (tile.myy - tile.by * tile.by);
+            out.mxy += n2 * (tile.mxy - tile.bx * tile.by);
         }
+        out.mxx += out.bx * out.bx;
+        out.myy += out.by * out.by;
+        out.mxy += out.bx * out.by;
         out
     }
 }
@@ -175,11 +181,94 @@ mod tests {
     #[test]
     fn the_shader_mirrors_the_lean_math() {
         let shader = include_str!("../shaders/water/lean.wesl");
-        assert!(shader.contains("mxx - bx * bx"));
+        assert!(shader.contains("n * n * (moments.x - mean.x * mean.x)"));
         assert!(shader.contains("cs * cs * c00 - 2.0 * sn * cs * c01 + sn * sn * c11"));
         assert!(shader.contains("sxx + rbx * rbx"));
-        assert!(shader.contains("n * n * moments.x"));
+        assert!(shader.contains("rot * (world - lean_center(corner)) + off"));
         assert!(shader.contains("atan2(flow.y, flow.x) * ls.flow_gain"));
+    }
+
+    #[test]
+    fn the_blend_reproduces_an_identical_tile_with_mean_slopes() {
+        let tile = LeanMoments {
+            bx: 0.05,
+            by: -0.02,
+            mxx: 0.03,
+            myy: 0.012,
+            mxy: 0.004,
+        };
+        let blended = LeanMoments::blend(&[(tile, 1.0), (tile, 0.5), (tile, 0.5)]);
+        assert!(
+            (blended.bx - tile.bx).abs() < 1.0e-5,
+            "mean must not be inflated: {}",
+            blended.bx
+        );
+        assert!((blended.by - tile.by).abs() < 1.0e-5);
+        assert!((blended.mxx - tile.mxx).abs() < 1.0e-5);
+        assert!((blended.myy - tile.myy).abs() < 1.0e-5);
+        assert!((blended.mxy - tile.mxy).abs() < 1.0e-5);
+        let c = blended.covariance();
+        assert!(c[0][0] >= 0.0, "xx variance negative: {}", c[0][0]);
+        assert!(c[1][1] >= 0.0, "yy variance negative: {}", c[1][1]);
+    }
+
+    #[test]
+    fn the_blend_matches_the_zero_mean_reference_for_mean_slopes() {
+        let a = LeanMoments {
+            bx: 0.05,
+            by: -0.02,
+            mxx: 0.03,
+            myy: 0.012,
+            mxy: 0.004,
+        };
+        let b = LeanMoments {
+            bx: -0.03,
+            by: 0.04,
+            mxx: 0.02,
+            myy: 0.02,
+            mxy: -0.002,
+        };
+        let tiles = [(a, 1.0), (b, 0.5), (a, 0.25)];
+        let blended = LeanMoments::blend(&tiles);
+        let c = blended.covariance();
+        assert!(c[0][0] >= 0.0, "xx variance negative: {}", c[0][0]);
+        assert!(c[1][1] >= 0.0, "yy variance negative: {}", c[1][1]);
+        let det = c[0][0] * c[1][1] - c[0][1] * c[0][1];
+        assert!(
+            det >= -1.0e-6,
+            "covariance not positive semidefinite: {det}"
+        );
+        let total: f32 = tiles.iter().map(|(_, w)| w).sum();
+        let squares: f32 = tiles.iter().map(|(_, w)| w * w).sum();
+        let mut bx = 0.0;
+        let mut by = 0.0;
+        let mut c00 = 0.0;
+        let mut c11 = 0.0;
+        let mut c01 = 0.0;
+        for (t, w) in tiles {
+            bx += w / total * t.bx;
+            by += w / total * t.by;
+            c00 += w * w / squares * (t.mxx - t.bx * t.bx);
+            c11 += w * w / squares * (t.myy - t.by * t.by);
+            c01 += w * w / squares * (t.mxy - t.bx * t.by);
+        }
+        assert!((blended.bx - bx).abs() < 1.0e-6, "mean x: {}", blended.bx);
+        assert!((blended.by - by).abs() < 1.0e-6, "mean y: {}", blended.by);
+        assert!(
+            (blended.mxx - (c00 + bx * bx)).abs() < 1.0e-6,
+            "second moment xx: {}",
+            blended.mxx
+        );
+        assert!(
+            (blended.myy - (c11 + by * by)).abs() < 1.0e-6,
+            "second moment yy: {}",
+            blended.myy
+        );
+        assert!(
+            (blended.mxy - (c01 + bx * by)).abs() < 1.0e-6,
+            "second moment xy: {}",
+            blended.mxy
+        );
     }
 
     #[test]

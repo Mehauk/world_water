@@ -40,15 +40,29 @@ fn swe_clamp_y(y: i32) -> i32 {
     return clamp(y, 0, i32(swe.height) - 1);
 }
 
-fn swe_sample_velocity(p: vec2<f32>) -> vec2<f32> {
-    let x0 = floor(p.x);
-    let y0 = floor(p.y);
-    let fx = p.x - x0;
-    let fy = p.y - y0;
-    let a = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0)), swe_clamp_y(i32(y0))), 0).xy;
-    let b = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0) + 1), swe_clamp_y(i32(y0))), 0).xy;
-    let c = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0)), swe_clamp_y(i32(y0) + 1)), 0).xy;
-    let d = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0) + 1), swe_clamp_y(i32(y0) + 1)), 0).xy;
+fn swe_sample_u(p: vec2<f32>) -> f32 {
+    let g = vec2<f32>(p.x, p.y - 0.5);
+    let x0 = floor(g.x);
+    let y0 = floor(g.y);
+    let fx = g.x - x0;
+    let fy = g.y - y0;
+    let a = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0)), swe_clamp_y(i32(y0))), 0).x;
+    let b = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0) + 1), swe_clamp_y(i32(y0))), 0).x;
+    let c = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0)), swe_clamp_y(i32(y0) + 1)), 0).x;
+    let d = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0) + 1), swe_clamp_y(i32(y0) + 1)), 0).x;
+    return mix(mix(a, b, fx), mix(c, d, fx), fy);
+}
+
+fn swe_sample_v(p: vec2<f32>) -> f32 {
+    let g = vec2<f32>(p.x - 0.5, p.y);
+    let x0 = floor(g.x);
+    let y0 = floor(g.y);
+    let fx = g.x - x0;
+    let fy = g.y - y0;
+    let a = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0)), swe_clamp_y(i32(y0))), 0).y;
+    let b = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0) + 1), swe_clamp_y(i32(y0))), 0).y;
+    let c = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0)), swe_clamp_y(i32(y0) + 1)), 0).y;
+    let d = textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(i32(x0) + 1), swe_clamp_y(i32(y0) + 1)), 0).y;
     return mix(mix(a, b, fx), mix(c, d, fx), fy);
 }
 
@@ -63,10 +77,27 @@ fn swe_advect(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let cell = gid.y * swe.width + gid.x;
     let mask = swe_walls[cell];
-    let here = vec2<i32>(i32(gid.x), i32(gid.y));
+    let gx = i32(gid.x);
+    let gy = i32(gid.y);
+    let here = vec2<i32>(gx, gy);
     let vel = textureLoad(swe_velocity, here, 0).xy;
-    let back = vec2<f32>(here) - (swe.time_step / swe.texel) * vel;
-    var advected = swe_sample_velocity(back) * swe.damping;
+    let v_at_u = (textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(gx - 1), gy), 0).y
+        + vel.y
+        + textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(gx - 1), swe_clamp_y(gy + 1)), 0).y
+        + textureLoad(swe_velocity, vec2<i32>(gx, swe_clamp_y(gy + 1)), 0).y) * 0.25;
+    let u_at_v = (textureLoad(swe_velocity, vec2<i32>(gx, swe_clamp_y(gy - 1)), 0).x
+        + vel.x
+        + textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(gx + 1), swe_clamp_y(gy - 1)), 0).x
+        + textureLoad(swe_velocity, vec2<i32>(swe_clamp_x(gx + 1), gy), 0).x) * 0.25;
+    let advect_scale = swe.time_step / swe.texel;
+    let u_back = vec2<f32>(f32(gx), f32(gy) + 0.5) - advect_scale * vec2<f32>(vel.x, v_at_u);
+    let v_back = vec2<f32>(f32(gx) + 0.5, f32(gy)) - advect_scale * vec2<f32>(u_at_v, vel.y);
+    var advected = vec2<f32>(swe_sample_u(u_back), swe_sample_v(v_back)) * swe.damping;
+    let depth = textureLoad(swe_depth, here, 0).x;
+    if (depth > 1.0e-3) {
+        let gain = swe.time_step / max(depth, 0.01);
+        advected += vec2<f32>(swe.wind_x, swe.wind_y) * gain;
+    }
     let scale = swe.gravity * swe.time_step / swe.texel;
     if (gid.x == 0u || (mask & SWE_WALL_X) != 0u) {
         advected.x = 0.0;
@@ -77,11 +108,6 @@ fn swe_advect(@builtin(global_invocation_id) gid: vec3<u32>) {
         advected.y = 0.0;
     } else {
         advected.y -= scale * (swe_eta(here) - swe_eta(vec2<i32>(here.x, here.y - 1)));
-    }
-    let depth = textureLoad(swe_depth, here, 0).x;
-    if (depth > 1.0e-3) {
-        let gain = swe.time_step / max(depth, 0.01);
-        advected += vec2<f32>(swe.wind_x, swe.wind_y) * gain;
     }
     textureStore(swe_velocity_out, here, vec4<f32>(advected, 0.0, 0.0));
 }

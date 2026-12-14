@@ -106,10 +106,12 @@ pub fn publish_ripples(
     let (Some(surface), Some(mut materials)) = (surface, materials) else {
         return;
     };
-    let Some(mut material) = materials.get_mut(&surface.material) else {
-        return;
-    };
-    material.extension.waves = field.set();
+    for handle in surface.all() {
+        let Some(mut material) = materials.get_mut(handle) else {
+            continue;
+        };
+        material.extension.waves = field.set();
+    }
 }
 
 #[cfg(test)]
