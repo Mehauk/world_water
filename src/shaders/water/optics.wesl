@@ -10,7 +10,7 @@ const SKY_GLOW_POWER: f32 = 10.0;
 const SKY_GLOW_GAIN: f32 = 1.0;
 const SKY_DOWN_DAMP: f32 = 0.35;
 const SKY_DOWN_HORIZON_WEIGHT: f32 = 0.7;
-const SKY_DOWN_GAIN: f32 = 0.5;
+const SKY_DOWN_GAIN: f32 = 0.9;
 
 fn sky_downwelling(optics: WaterOptics) -> vec3<f32> {
     return mix(optics.sky_zenith, optics.sky_horizon, SKY_DOWN_HORIZON_WEIGHT) * SKY_DOWN_GAIN;
