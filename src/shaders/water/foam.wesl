@@ -7,12 +7,12 @@ const FOAM_WEB_BROAD: f32 = 1.5;
 const FOAM_WEB_FINE_SEAM: f32 = 0.45;
 const FOAM_WEB_BROAD_SEAM: f32 = 0.6;
 const FOAM_WEB_GRAIN: f32 = 2.2;
-const FOAM_DENSITY: f32 = 0.85;
+const FOAM_DENSITY: f32 = 3.0;
 const FOAM_OPAQUE: f32 = 0.85;
 const FOAM_TINT_SHADE: vec3<f32> = vec3<f32>(0.55, 0.62, 0.7);
 const FOAM_TINT_SKY: vec3<f32> = vec3<f32>(0.86, 0.93, 1.0);
-const FOAM_PATTERN_FLOOR: f32 = 0.35;
-const FOAM_PATTERN_CEIL: f32 = 0.95;
+const FOAM_PATTERN_FLOOR: f32 = 0.8;
+const FOAM_PATTERN_CEIL: f32 = 0.94;
 const FOAM_CREST_TILT_FLOOR: f32 = 0.09;
 const FOAM_CREST_TILT_CEIL: f32 = 0.2;
 
