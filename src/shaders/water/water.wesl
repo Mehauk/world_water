@@ -28,8 +28,8 @@ import package::shaders::water::wake::wake_effects;
 const WATER_VIEW_FADE_RANGE: f32 = 60.0;
 const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
-const WATER_CONE_RIM_GAIN: f32 = 1.6;
-const WATER_CONE_RIM_WIDTH: f32 = 0.06;
+const WATER_CONE_RIM_GAIN: f32 = 1.0;
+const WATER_CONE_RIM_WIDTH: f32 = 0.1;
 const WATER_SKY_GAIN: f32 = 1.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 
@@ -102,6 +102,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         ctx.slope = ctx.slope + coast_lap.slope;
     }
     let swell_tilt = length(pbr_input.N.xz);
+    let swell_normal = pbr_input.N;
     let facing_slope = select(-ctx.slope, ctx.slope, front);
     pbr_input.N = tilt_normal(pbr_input.N, facing_slope);
 
@@ -137,7 +138,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var tir: f32 = 0.0;
     var cone_rim: f32 = 0.0;
     if (!front) {
-        let ndv = max(dot(pbr_input.N, pbr_input.V), 0.0);
+        let ndv = max(dot(swell_normal, pbr_input.V), 0.0);
         let eta = pbr_input.material.ior;
         let k = 1.0 - eta * eta * (1.0 - ndv * ndv);
         let near_critical = exp(-max(k, 0.0) / WATER_CONE_RIM_WIDTH);
