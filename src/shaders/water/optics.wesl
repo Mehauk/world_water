@@ -63,8 +63,12 @@ fn reflection_eye(eye: vec3<f32>, surface: vec3<f32>, view_dir: vec3<f32>, spher
     return normalize(to_eye - up * sagitta);
 }
 
-fn water_internal_fresnel(ndv: f32, cos_t: f32) -> f32 {
-    return fresnel_schlick(WATER_F0, min(ndv, cos_t));
+fn water_internal_fresnel(ndv: f32, cos_t: f32, eta: f32) -> f32 {
+    let ci = max(ndv, 1.0e-4);
+    let ct = max(cos_t, 0.0);
+    let rs = (eta * ci - ct) / max(eta * ci + ct, 1.0e-4);
+    let rp = (eta * ct - ci) / max(eta * ct + ci, 1.0e-4);
+    return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
 }
 
 fn sky_window(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {

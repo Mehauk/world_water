@@ -145,15 +145,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         let k = 1.0 - eta * eta * (1.0 - ndv * ndv);
         let near_critical = exp(-max(k, 0.0) / WATER_CONE_RIM_WIDTH);
         cone_rim = 4.0 * near_critical * (1.0 - near_critical);
+        tir = water_internal_fresnel(ndv, sqrt(max(k, 0.0)), eta);
         if (k > 0.0) {
-            tir = water_internal_fresnel(ndv, sqrt(k));
             pbr_input.material.ior = 1.0 / eta;
-        } else {
-            tir = 1.0;
         }
         let facet_ndv = max(dot(tilt_normal(swell_normal, facing_slope * WATER_CONE_FACET), pbr_input.V), 0.0);
         let facet_k = 1.0 - eta * eta * (1.0 - facet_ndv * facet_ndv);
-        let facet_tir = select(1.0, water_internal_fresnel(facet_ndv, sqrt(max(facet_k, 0.0))), facet_k > 0.0);
+        let facet_tir = water_internal_fresnel(facet_ndv, sqrt(max(facet_k, 0.0)), eta);
         cone_shimmer = facet_tir - tir;
     }
     pbr_input.material.thickness = select(mix(0.25, 0.05, tir) * edge_fade, min(ctx.depth * 0.25, 0.35) * edge_fade, front);
