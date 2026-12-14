@@ -43,7 +43,11 @@ fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -
     let sun = min(optics.sun_illuminance, vec3<f32>(1.0)) * (glow * SKY_GLOW_GAIN);
     let sky = mix(optics.sky_horizon, optics.sky_zenith, gradient) + sun;
     let damp = mix(SKY_DOWN_DAMP, 1.0, smoothstep(-0.4, 0.0, ray.y));
-    return sky * fresnel_schlick(WATER_F0, max(dot(normal, view_dir), 0.0)) * damp;
+    return sky * damp;
+}
+
+fn sky_reflectance(normal: vec3<f32>, view_dir: vec3<f32>) -> f32 {
+    return fresnel_schlick(WATER_F0, max(dot(normal, view_dir), 0.0));
 }
 
 fn reflection_eye(eye: vec3<f32>, surface: vec3<f32>, view_dir: vec3<f32>, sphere: vec4<f32>, enabled: f32) -> vec3<f32> {
