@@ -35,6 +35,7 @@ const MENISCUS_GLOW_POWER: f32 = 24.0;
 const MENISCUS_GLOW_GAIN: f32 = 0.6;
 const MENISCUS_PINCH: f32 = 0.3;
 const MENISCUS_PINCH_MAX: f32 = 0.02;
+const MENISCUS_GRAZE: f32 = 0.06;
 const UV_PROBE: f32 = 0.02;
 const SLOPE_CLAMP: f32 = 4.0;
 const FLAT_RAY: f32 = 1.0e-4;
@@ -97,6 +98,11 @@ fn underwater_span(origin: vec3<f32>, ray: vec3<f32>, t_scene: f32) -> f32 {
     return max(min(min(t_scene, t_exit) - t_enter, settings.optics.max_depth), 0.0);
 }
 
+fn surface_grazing(ray: vec3<f32>) -> f32 {
+    let slope = clamp(settings.fft_swell_slope, vec2<f32>(-SLOPE_CLAMP), vec2<f32>(SLOPE_CLAMP));
+    return abs(ray.y - dot(slope, ray.xz));
+}
+
 fn meniscus_pinch(uv: vec2<f32>, submersion: f32) -> f32 {
     let probe = near_plane_world(uv + vec2<f32>(0.0, UV_PROBE));
     let rise = surface_height(probe.xz, settings.time) - probe.y - submersion;
@@ -136,7 +142,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let surface_y = surface_height(lens.xz, settings.time);
     let submersion = surface_y - lens.y;
     let half_band = max(settings.meniscus_thickness * 0.1, 1.0e-4);
-    let band = 1.0 - smoothstep(half_band * 0.5, half_band * 1.5, abs(submersion));
+    let eye_sub = surface_height(origin.xz, settings.time) - origin.y;
+    let eye_near = 1.0 - smoothstep(0.0, max(settings.meniscus_thickness, 1.0e-3), abs(eye_sub));
+    let band = eye_near * (1.0 - smoothstep(0.0, MENISCUS_GRAZE, surface_grazing(ray)));
     let fade = smoothstep(half_band, half_band + DISTORTION_FADE, submersion);
 
     let ripple = scrolling_fbm_2d(lens.xz * DISTORTION_WAVE_SCALE + ray.xz, settings.time) - 0.5;
