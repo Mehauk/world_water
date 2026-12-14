@@ -18,7 +18,7 @@ import package::shaders::water::flood::{flood_depth_at, flood_fade};
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
 };
-import package::shaders::water::optics::{sky_reflection, reflection_eye, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
+import package::shaders::water::optics::{sky_reflection, reflection_eye, sky_window, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{refracted_probe, refracted_uv};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
@@ -28,6 +28,7 @@ import package::shaders::water::wake::wake_effects;
 const WATER_VIEW_FADE_RANGE: f32 = 60.0;
 const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
+const WATER_CONE_RIM_GAIN: f32 = 0.6;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -210,8 +211,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     out.color = apply_pbr_lighting(pbr_input);
 
     if (!front) {
-        let mirror = underwater_reflection(pbr_input.V, pbr_input.N, water.optics);
-        out.color = vec4<f32>(mix(out.color.rgb, mirror, tir * edge_fade), tir * edge_fade);
+        let extinction = water.optics.scattering + water.optics.absorption;
+        let window = sky_window(pbr_input.V, pbr_input.N, water.optics) * exp(-extinction * ctx.depth);
+        let net = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);
+        let mirror = underwater_reflection(pbr_input.V, pbr_input.N, ctx.depth, water.optics) * (1.0 + net);
+        let cone_rim = 4.0 * tir * (1.0 - tir);
+        let through = mix(window, mirror, tir) + water.optics.sky_horizon * cone_rim * WATER_CONE_RIM_GAIN;
+        out.color = vec4<f32>(mix(out.color.rgb, through, edge_fade), edge_fade);
     }
 
     if (front) {

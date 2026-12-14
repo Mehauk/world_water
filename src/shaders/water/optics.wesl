@@ -62,13 +62,21 @@ fn water_internal_fresnel(ndv: f32, cos_t: f32) -> f32 {
     return fresnel_schlick(WATER_F0, min(ndv, cos_t));
 }
 
-fn underwater_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
+fn sky_window(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
+    let ray = snell_refract(view_dir, normal, WATER_IOR);
+    let gradient = pow(clamp(ray.y, 0.0, 1.0), SKY_HORIZON_POWER);
+    let glow = pow(max(dot(ray, optics.sun_direction), 0.0), SKY_GLOW_POWER);
+    let sun = min(optics.sun_illuminance, vec3<f32>(1.0)) * (glow * SKY_GLOW_GAIN);
+    return mix(optics.sky_horizon, optics.sky_zenith, gradient) + sun;
+}
+
+fn underwater_reflection(view_dir: vec3<f32>, normal: vec3<f32>, column: f32, optics: WaterOptics) -> vec3<f32> {
     let ray = reflect(-view_dir, normal);
     let phase_value = schlick_phase(optics.phase_g, dot(optics.sun_direction, ray));
     let scatter = beer_lambert_in_scatter(
         optics.scattering,
         optics.absorption,
-        optics.max_depth,
+        column,
         min(optics.sun_illuminance, vec3<f32>(1.0)),
         optics.ambient_illuminance,
         phase_value,
