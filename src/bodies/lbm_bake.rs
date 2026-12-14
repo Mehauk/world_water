@@ -345,19 +345,19 @@ impl LbmGrid {
                         let rho = self.outflow_depth.max(1.0e-3);
                         if west {
                             let ux = c * (1.0 - (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6])) / rho);
-                            let uy = (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * (1.0 - ux / (c * c)));
+                            let uy = c * (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * (1.0 - ux / c));
                             self.f[cell] = self.zou_he(cell, rho, ux, uy, [1, 2, 8]);
                         } else if east {
                             let ux = c * ((f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho - 1.0);
-                            let uy = (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux / (c * c)));
+                            let uy = c * (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux / c));
                             self.f[cell] = self.zou_he(cell, rho, ux, uy, [5, 4, 6]);
                         } else if south {
                             let uy = c * (1.0 - (f[0] + f[1] + f[5] + 2.0 * (f[6] + f[7] + f[8])) / rho);
-                            let ux = (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * (1.0 - uy / (c * c)));
+                            let ux = c * (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * (1.0 - uy / c));
                             self.f[cell] = self.zou_he(cell, rho, ux, uy, [2, 3, 4]);
                         } else if north {
                             let uy = c * ((f[0] + f[1] + f[5] + 2.0 * (f[2] + f[3] + f[4])) / rho - 1.0);
-                            let ux = (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * (1.0 + uy / (c * c)));
+                            let ux = c * (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * (1.0 + uy / c));
                             self.f[cell] = self.zou_he(cell, rho, ux, uy, [6, 7, 8]);
                         }
                     }
@@ -557,7 +557,7 @@ mod tests {
         f[6] += 0.0006;
         let c = grid.params.lattice_speed;
         let ux = c * ((f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / h - 1.0);
-        let uy = (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (h * (1.0 + ux / (c * c)));
+        let uy = c * (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (h * (1.0 + ux / c));
         for y in 0..grid.height {
             let cell = grid.index(grid.width - 1, y);
             grid.f[cell] = f;
@@ -575,6 +575,39 @@ mod tests {
         assert!(
             (v_back - v_expected).abs() < 1.0e-4,
             "the post-BC transverse must carry the known shear plus the equilibrium part: {v_back} vs {v_expected}"
+        );
+    }
+
+    #[test]
+    fn the_outflow_recovers_a_diagonal_velocity_at_lattice_speed_two() {
+        let params = LbmParams {
+            lattice_speed: 2.0,
+            ..default()
+        };
+        let mut grid = LbmGrid::new(8, 8, params);
+        for y in 0..grid.height {
+            let cell = grid.index(grid.width - 1, y);
+            grid.boundary[cell] = LbmBoundary::Outflow;
+        }
+        let (h, ux, uy) = (0.05f32, 0.03f32, 0.012f32);
+        let f_eq = lbm_equilibrium(h, ux, uy, &grid.params);
+        for y in 0..grid.height {
+            let cell = grid.index(grid.width - 1, y);
+            grid.f[cell] = f_eq;
+            grid.depth[cell] = h;
+            grid.velocity[cell] = vec2(ux, uy);
+        }
+        grid.outflow_depth = h;
+        grid.apply_boundaries();
+        let (h_back, u_back, v_back) = lbm_macroscopic(&grid.f[grid.index(7, 4)], 2.0);
+        assert!((h_back - h).abs() < 1.0e-5, "mass: {h_back}");
+        assert!(
+            (u_back - ux).abs() < 1.0e-4,
+            "the drain must survive the lattice scaling: {u_back}"
+        );
+        assert!(
+            (v_back - uy).abs() < 1.0e-4,
+            "the transverse velocity must survive the lattice scaling: {v_back}"
         );
     }
 
@@ -854,7 +887,10 @@ mod tests {
         ] {
             assert!(source.contains(face), "{face} missing");
         }
-        assert!(source.contains("ux / (c * c)"));
-        assert!(source.contains("uy / (c * c)"));
+        assert!(source.contains("c * (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * (1.0 - ux / c))"));
+        assert!(source.contains("c * (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux / c))"));
+        assert!(source.contains("c * (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * (1.0 - uy / c))"));
+        assert!(source.contains("c * (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * (1.0 + uy / c))"));
+        assert!(!source.contains("(c * c)"));
     }
 }

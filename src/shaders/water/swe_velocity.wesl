@@ -13,6 +13,8 @@ struct SweSim {
 
 const SWE_WALL_X: u32 = 1u;
 const SWE_WALL_Y: u32 = 2u;
+const SWE_BED_FRICTION: f32 = 0.2;
+const SWE_CFL_NUMBER: f32 = 0.5;
 
 @group(0) @binding(0)
 var<uniform> swe: SweSim;
@@ -98,6 +100,7 @@ fn swe_advect(@builtin(global_invocation_id) gid: vec3<u32>) {
         let gain = swe.time_step / max(depth, 0.01);
         advected += vec2<f32>(swe.wind_x, swe.wind_y) * gain;
     }
+    advected *= depth / (depth + swe.time_step * SWE_BED_FRICTION);
     let scale = swe.gravity * swe.time_step / swe.texel;
     if (gid.x == 0u || (mask & SWE_WALL_X) != 0u) {
         advected.x = 0.0;
@@ -108,6 +111,11 @@ fn swe_advect(@builtin(global_invocation_id) gid: vec3<u32>) {
         advected.y = 0.0;
     } else {
         advected.y -= scale * (swe_eta(here) - swe_eta(vec2<i32>(here.x, here.y - 1)));
+    }
+    let limit = SWE_CFL_NUMBER * swe.texel / swe.time_step;
+    let speed = length(advected);
+    if (speed > limit) {
+        advected *= limit / speed;
     }
     textureStore(swe_velocity_out, here, vec4<f32>(advected, 0.0, 0.0));
 }

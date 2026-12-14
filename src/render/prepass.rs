@@ -37,7 +37,7 @@ pub fn normal_from_gradient(gradient: Vec2) -> Vec3 {
 }
 
 pub fn depth_to_view_depth(ndc_depth: f32, near: f32, far: f32) -> f32 {
-    near * far / (far - ndc_depth * (far - near))
+    near * far / (near + ndc_depth * (far - near))
 }
 
 pub fn pixel_footprint(view_depth: f32, wide_tan: f32, aspect: f32, size: UVec2) -> Vec2 {
@@ -200,10 +200,14 @@ mod tests {
     #[test]
     fn the_finite_far_depth_linearises_both_ways() {
         let (near, far) = (0.1f32, 1000.0);
-        assert!((depth_to_view_depth(0.0, near, far) - near).abs() < 1.0e-5);
         assert!(
-            ((depth_to_view_depth(1.0, near, far) - far) / far).abs() < 1.0e-3,
-            "the far plane round-trips relatively: {}",
+            ((depth_to_view_depth(0.0, near, far) - far) / far).abs() < 1.0e-3,
+            "reverse-Z ndc 0 is the far plane: {}",
+            depth_to_view_depth(0.0, near, far)
+        );
+        assert!(
+            (depth_to_view_depth(1.0, near, far) - near).abs() < 1.0e-5,
+            "reverse-Z ndc 1 is the near plane: {}",
             depth_to_view_depth(1.0, near, far)
         );
         let mid = depth_to_view_depth(0.5, near, far);
@@ -223,7 +227,7 @@ mod tests {
         assert!(shader.contains("f32(h & 0xFFFFu) / 32768.0 - 1.0"));
         assert!(shader.contains("amplitude * wp_value_noise(advected * frequency)"));
         assert!(shader.contains("ndc * (wp.main_tan / wp.wide_tan) * 0.5 + vec2<f32>(0.5, 0.5)"));
-        assert!(shader.contains("let d = wp.near * wp.far / (wp.far - ndc_depth * (wp.far - wp.near));"));
+        assert!(shader.contains("let d = wp.near * wp.far / (wp.near + ndc_depth * (wp.far - wp.near));"));
         assert!(shader.contains("wp_flow_texel(world.xz)"));
         assert!(shader.contains("h_here * wp.fbm_gain + textureLoad(wp_particles, cell, 0).x"));
         assert!(shader.contains("(east - west) / (2.0 * dx)"));

@@ -45,6 +45,14 @@ fn swe_upwind(velocity: f32, downstream: f32, here: f32) -> f32 {
     return here;
 }
 
+fn swe_face_flux(velocity: f32, downstream: f32, here: f32, scale: f32) -> f32 {
+    let speed = min(abs(velocity), 1.0 / scale) * swe_upwind(velocity, downstream, here);
+    if (velocity < 0.0) {
+        return -speed;
+    }
+    return speed;
+}
+
 @compute @workgroup_size(8, 8)
 fn swe_height(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= swe.width || gid.y >= swe.height) {
@@ -55,6 +63,7 @@ fn swe_height(@builtin(global_invocation_id) gid: vec3<u32>) {
     let gy = i32(gid.y);
     let here_xy = vec2<i32>(gx, gy);
     let here = textureLoad(swe_depth, here_xy, 0).x;
+    let scale = swe.time_step / swe.texel;
     let mask = swe_walls[cell];
     var east = 0.0;
     var west = 0.0;
@@ -63,24 +72,23 @@ fn swe_height(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x + 1u < swe.width && (swe_walls[cell + 1u] & SWE_WALL_X) == 0u && swe_wf_x[cell + 1u] == 0u) {
         let face = vec2<i32>(gx + 1, gy);
         let u = textureLoad(swe_velocity, face, 0).x;
-        east = u * swe_upwind(u, textureLoad(swe_depth, face, 0).x, here);
+        east = swe_face_flux(u, textureLoad(swe_depth, face, 0).x, here, scale);
     }
     if (gid.x > 0u && (mask & SWE_WALL_X) == 0u && swe_wf_x[cell] == 0u) {
         let face = vec2<i32>(gx - 1, gy);
         let u = textureLoad(swe_velocity, here_xy, 0).x;
-        west = u * swe_upwind(u, here, textureLoad(swe_depth, face, 0).x);
+        west = swe_face_flux(u, here, textureLoad(swe_depth, face, 0).x, scale);
     }
     if (gid.y + 1u < swe.height && (swe_walls[cell + swe.width] & SWE_WALL_Y) == 0u && swe_wf_y[cell + swe.width] == 0u) {
         let face = vec2<i32>(gx, gy + 1);
         let v = textureLoad(swe_velocity, face, 0).y;
-        north = v * swe_upwind(v, textureLoad(swe_depth, face, 0).x, here);
+        north = swe_face_flux(v, textureLoad(swe_depth, face, 0).x, here, scale);
     }
     if (gid.y > 0u && (mask & SWE_WALL_Y) == 0u && swe_wf_y[cell] == 0u) {
         let face = vec2<i32>(gx, gy - 1);
         let v = textureLoad(swe_velocity, here_xy, 0).y;
-        south = v * swe_upwind(v, here, textureLoad(swe_depth, face, 0).x);
+        south = swe_face_flux(v, here, textureLoad(swe_depth, face, 0).x, scale);
     }
-    let scale = swe.time_step / swe.texel;
     let rain = textureLoad(swe_rain, here_xy, 0).x;
     let next = max(here - scale * (east - west + north - south) + rain, 0.0);
     textureStore(swe_depth_out, here_xy, vec4<f32>(next, 0.0, 0.0, 0.0));

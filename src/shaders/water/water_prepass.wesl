@@ -94,7 +94,7 @@ fn water_prepass_displace(@builtin(global_invocation_id) gid: vec3<u32>) {
         textureStore(wp_displacement_out, cell, vec4<f32>(0.0, 0.0, 0.0, 0.0));
         return;
     }
-    let d = wp.near * wp.far / (wp.far - ndc_depth * (wp.far - wp.near));
+    let d = wp.near * wp.far / (wp.near + ndc_depth * (wp.far - wp.near));
     let ndc = (vec2<f32>(vec2<u32>(gid.x, gid.y)) + vec2<f32>(0.5, 0.5)) / vec2<f32>(wp.size) * 2.0 - vec2<f32>(1.0, 1.0);
     let world = wp.cam_pos.xyz
         + wp.cam_fwd.xyz * d
@@ -118,7 +118,7 @@ fn water_prepass_normal(@builtin(global_invocation_id) gid: vec3<u32>) {
         textureStore(wp_normal_out, cell, vec4<f32>(0.0, 1.0, 0.0, 0.0));
         return;
     }
-    let d = wp.near * wp.far / (wp.far - ndc_depth * (wp.far - wp.near));
+    let d = wp.near * wp.far / (wp.near + ndc_depth * (wp.far - wp.near));
     let dx = 2.0 * wp.wide_tan * wp.aspect * d / f32(wp.size.x);
     let dy = 2.0 * wp.wide_tan * d / f32(wp.size.y);
     let west = textureLoad(wp_displacement, vec2<i32>(max(cell.x - 1, 0), cell.y), 0).x;

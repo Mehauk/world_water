@@ -7,8 +7,8 @@ use crate::ocean::fft::{
     FftBakeReceiver, FftSwellField, FftWaterTextures, fft_derivatives_image, fft_displacement_image,
 };
 use crate::render::{
-    COAST_SLOPE_FLOOR, COAST_WOBBLE, SwellSet, SwellWave, WaterCaustics, WaterCoast, WaterDetail,
-    WaterDye, WaterOptics, shore_vert_damp,
+    COAST_SLOPE_CEILING, COAST_SLOPE_FLOOR, COAST_WOBBLE, SwellSet, SwellWave, WaterCaustics,
+    WaterCoast, WaterDetail, WaterDye, WaterOptics, shore_vert_damp,
 };
 use bevy_shader_kit::lerp;
 
@@ -371,7 +371,7 @@ const COAST_SWASH_WAVELENGTH: f32 = 7.0;
 const COAST_FOAM_BANDS: f32 = 0.8;
 const COAST_LAP_SCALE: f32 = 0.18;
 const COAST_WOBBLE_RATE: f32 = 0.13;
-const SUN_RADIANCE_PER_LUX: f32 = 3.0 / bevy::light::light_consts::lux::AMBIENT_DAYLIGHT;
+const SUN_RADIANCE_PER_LUX: f32 = 1.0 / bevy::light::light_consts::lux::AMBIENT_DAYLIGHT;
 
 const SWELLS: SwellSet = SwellSet {
     count: 3,
@@ -435,7 +435,7 @@ pub fn coast_phase_at(
     time: f32,
 ) -> f32 {
     let gradient = terrain_gradient(bed, x, z);
-    let slope = gradient.length().max(COAST_SLOPE_FLOOR);
+    let slope = gradient.length().clamp(COAST_SLOPE_FLOOR, COAST_SLOPE_CEILING);
     let shore_coord = (sea_level - bed.ground_height(x, z)) / slope;
     let k = TAU / coast.swash_wavelength.max(0.5);
     let wobble_arg = x * COAST_WOBBLE.x + z * COAST_WOBBLE.y + time * COAST_WOBBLE_RATE;
@@ -986,8 +986,8 @@ mod tests {
             "a light shining straight down means the sun is overhead"
         );
         assert!(
-            (optics.sun_illuminance.x - 3.0).abs() < 1.0e-3,
-            "the default daylight lux maps back onto the water's in-scatter range"
+            (optics.sun_illuminance.x - 1.0).abs() < 1.0e-3,
+            "the default daylight lux maps onto the top of the water's in-scatter range"
         );
     }
 

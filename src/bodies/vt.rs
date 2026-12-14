@@ -9,7 +9,7 @@ pub const VT_POOL_MIN: u32 = 1024;
 pub const VT_POOL_MAX: u32 = 8192;
 pub const VT_MAX_GRID: usize = 64;
 pub const VT_LOD0_METRES_PER_PIXEL: f32 = 1.0;
-pub const VT_LOD1_METRES_PER_PIXEL: f32 = 4.0;
+pub const VT_LOD1_METRES_PER_PIXEL: f32 = 2.0;
 
 pub fn vt_pool_size_is_valid(pool_size: u32) -> bool {
     pool_size >= VT_POOL_MIN && pool_size <= VT_POOL_MAX && pool_size.is_power_of_two()
@@ -144,7 +144,7 @@ pub const VT_LOD_LEVELS: u8 = 2;
 pub fn vt_tile_world_size(lod: u8) -> f32 {
     let metres_per_pixel = match lod {
         0 => VT_LOD0_METRES_PER_PIXEL,
-        _ => VT_LOD1_METRES_PER_PIXEL.sqrt(),
+        _ => VT_LOD1_METRES_PER_PIXEL,
     };
     VT_TILE_INNER as f32 * metres_per_pixel
 }
@@ -295,14 +295,33 @@ impl VirtualAddressTable {
     }
 
     pub fn remove(&mut self, world_pos: Vec2) -> bool {
-        let tile = vt_world_tile_at(world_pos, 0);
-        match self.slot(tile) {
-            Some(slot) => {
-                self.entries[slot] = VatEntry::EMPTY;
-                true
-            }
-            None => false,
+        let lod0 = vt_world_tile_at(world_pos, 0);
+        let Some(slot) = self.slot(lod0) else {
+            return false;
+        };
+        let entry = self.entries[slot];
+        if entry.is_empty() {
+            return false;
         }
+        let lod = match entry.kind {
+            VatEntryKind::Tile { lod } => lod,
+            _ => 0,
+        };
+        let coverage = if lod == 0 { 1 } else { 2 };
+        let tile = vt_world_tile_at(world_pos, lod);
+        let base = IVec2::new(tile.x * coverage, tile.y * coverage);
+        let mut removed = false;
+        for dy in 0..coverage {
+            for dx in 0..coverage {
+                if let Some(here) = self.slot(base + IVec2::new(dx, dy)) {
+                    if self.entries[here] == entry {
+                        self.entries[here] = VatEntry::EMPTY;
+                        removed = true;
+                    }
+                }
+            }
+        }
+        removed
     }
 
     pub fn write_into(&self, image: &mut Image) {
@@ -622,6 +641,22 @@ mod tests {
             ],
             "the four lod0 slots sample four distinct quarters of the lod1 tile"
         );
+    }
+
+    #[test]
+    fn removing_an_lod1_entry_clears_all_four_slots() {
+        let layout = VatLayout::new(2048);
+        let mut vat = VirtualAddressTable::new(layout, IVec2::ZERO, 8);
+        let entry = VatEntry::tile(TileAddr::new(5, 5), 1);
+        assert!(vat.insert(Vec2::new(600.0, 600.0), entry));
+        assert!(vat.remove(Vec2::new(700.0, 700.0)));
+        for (x, y) in [(512.0, 512.0), (700.0, 512.0), (512.0, 700.0), (700.0, 700.0)] {
+            assert!(
+                vat.lookup(Vec2::new(x, y)).is_empty(),
+                "no slot may keep pointing at the freed tile: {x},{y}"
+            );
+        }
+        assert!(!vat.remove(Vec2::new(600.0, 600.0)));
     }
 
     #[test]

@@ -227,10 +227,12 @@ pub fn synthesize(spec: &WindSpectrum, time: f32, seed: u32) -> SynthesizedField
             let cell = ky * n + kx;
             let kx_w = spec.wavenumber(kx);
             let ky_w = spec.wavenumber(ky);
-            dx_re[cell] = -h_im[cell] * kx_w;
-            dx_im[cell] = h_re[cell] * kx_w;
-            dy_re[cell] = -h_im[cell] * ky_w;
-            dy_im[cell] = h_re[cell] * ky_w;
+            let kill_x = kx == n / 2;
+            let kill_y = ky == n / 2;
+            dx_re[cell] = if kill_x { 0.0 } else { -h_im[cell] * kx_w };
+            dx_im[cell] = if kill_x { 0.0 } else { h_re[cell] * kx_w };
+            dy_re[cell] = if kill_y { 0.0 } else { -h_im[cell] * ky_w };
+            dy_im[cell] = if kill_y { 0.0 } else { h_re[cell] * ky_w };
         }
     }
     fft2(&mut h_re, &mut h_im, n, true);
@@ -397,6 +399,7 @@ mod tests {
             "round(omega / delta)",
             "peak_k",
             "h0re * cs - h0im * sn",
+            "sqrt(0.125) * dk",
             "dx_re",
             "dy_re",
         ] {

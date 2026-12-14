@@ -95,6 +95,7 @@ const SURGE_LIFT: f32 = 0.24;
 const SURGE_FOAM: f32 = 0.8;
 const SURGE_WIDTH: f32 = 0.4;
 const SURGE_SPREAD: f32 = 0.3;
+const WAKE_JOIN_BLEND: f32 = 2.0;
 
 fn wake_perp(dir: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(-dir.y, dir.x);
@@ -188,7 +189,13 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
     var age = 1.0e5;
     var pace = stem_pace;
     var best = 1.0e10;
+    var second = 1.0e10;
     var track = stem_dir;
+    var along_b = 0.0;
+    var side_b = 1.0e5;
+    var age_b = 1.0e5;
+    var pace_b = stem_pace;
+    var track_b = stem_dir;
     for (var i: u32 = head.first; i + 1u <= last; i = i + 1u) {
         let node = wakes.nodes[i];
         let next = wakes.nodes[i + 1u];
@@ -197,15 +204,39 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
         let t = clamp(dot(near, span) / max(dot(span, span), 1.0e-4), 0.0, 1.0);
         let offset = near - span * t;
         let distance = dot(offset, offset);
+        let here_track = wake_unit(mix(node.tangent, next.tangent, t));
+        let here_along = mix(node.arc, next.arc, t);
+        let here_side = dot(offset, wake_perp(here_track));
+        let here_age = mix(time - node.birth, time - next.birth, t);
+        let here_pace = max(mix(node.speed, next.speed, t), 0.1);
         if (distance < best) {
+            second = best;
+            track_b = track;
+            along_b = along;
+            side_b = side;
+            age_b = age;
+            pace_b = pace;
             best = distance;
-            track = wake_unit(mix(node.tangent, next.tangent, t));
-            along = mix(node.arc, next.arc, t);
-            side = dot(offset, wake_perp(track));
-            age = mix(time - node.birth, time - next.birth, t);
-            pace = max(mix(node.speed, next.speed, t), 0.1);
+            track = here_track;
+            along = here_along;
+            side = here_side;
+            age = here_age;
+            pace = here_pace;
+        } else if (distance < second) {
+            second = distance;
+            track_b = here_track;
+            along_b = here_along;
+            side_b = here_side;
+            age_b = here_age;
+            pace_b = here_pace;
         }
     }
+    let join = 0.5 + 0.5 * smoothstep(0.0, WAKE_JOIN_BLEND, sqrt(second) - sqrt(best));
+    track = normalize(mix(track_b, track, join));
+    along = mix(along_b, along, join);
+    side = mix(side_b, side, join);
+    age = mix(age_b, age, join);
+    pace = mix(pace_b, pace, join);
 
     let arm = wake_arm_slope(pace, head.length, head.arm_slope);
     let reach = beam * 0.5 + arm * along + WAKE_MARGIN;

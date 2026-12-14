@@ -50,6 +50,7 @@ pub const SHOAL_DEPTH: f32 = 4.0;
 pub const COAST_SHORE_ZONE: f32 = 6.0;
 pub const COAST_LAP_DEPTH: f32 = 0.35;
 pub const COAST_SLOPE_FLOOR: f32 = 0.08;
+pub const COAST_SLOPE_CEILING: f32 = 1.0;
 pub const COAST_WOBBLE: Vec2 = Vec2::new(0.31, 0.47);
 
 #[repr(C)]
@@ -747,7 +748,7 @@ const WATER_SHADER_SOURCE: &str = include_str!("../shaders/water/water.wesl");
 const WATER_SLOTS: [ShaderSlot; 13] = [
     ShaderSlot {
         hook: ShaderHook::SurfaceDetail,
-        default: "    @if(WATER_DETAIL) {\n        ctx.detail = detail_slope(ctx.p.xz, water.time);\n        ctx.slope = ctx.detail * detail.normal_gain;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(ctx.p.xz, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy;\n        ctx.fft_foam = fft_s.z;\n    }\n",
+        default: "    @if(WATER_DETAIL) {\n        ctx.detail = detail_slope(ctx.p.xz, water.time, length(ctx.p - view.world_position));\n        ctx.slope = ctx.detail * detail.normal_gain;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(in.uv, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy;\n        ctx.fft_foam = fft_s.z;\n    }\n",
         locator: None,
     },
     ShaderSlot {

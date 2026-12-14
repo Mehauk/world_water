@@ -140,6 +140,8 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         out.world_position.z + disp.z * wet,
         out.world_position.w,
     );
+    @if(VERTEX_UVS_A)
+        out.uv = swell_rest;
     @if(VERTEX_NORMALS && !SKINNED) {
         let wet_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, vert_damp));
         out.world_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wet_normal, wet));
@@ -150,8 +152,6 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     out.position = position_world_to_clip(out.world_position.xyz);
 }
 
-@if(VERTEX_UVS_A)
-    out.uv = vertex.uv;
 @if(VERTEX_UVS_B)
     out.uv_b = vertex.uv_b;
 

@@ -27,6 +27,7 @@ import package::shaders::water::wake::wake_effects;
 
 const WATER_VIEW_FADE_RANGE: f32 = 60.0;
 const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
+const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -66,7 +67,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         if (open_coast) {
             edge_fade = 1.0;
             coast_lap = coast_wave(ctx.p.xz, water.time, max(max(water.water_height - coast_ground, 0.0), flood));
-            coast_feather = coast.feather_depth * max(length(terrain_gradient_at(ctx.p.xz)), WATER_COAST_SLOPE_FLOOR);
+            coast_feather = coast.feather_depth * clamp(length(terrain_gradient_at(ctx.p.xz)), WATER_COAST_SLOPE_FLOOR, WATER_COAST_SLOPE_CEILING);
         }
     }
     if (!ocean_body) {
@@ -78,11 +79,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     ctx.slope = vec2<f32>(0.0);
     ctx.fft_foam = 0.0;
     @if(WATER_DETAIL) {
-        ctx.detail = detail_slope(ctx.p.xz, water.time);
+        ctx.detail = detail_slope(ctx.p.xz, water.time, length(ctx.p - view.world_position));
         ctx.slope = ctx.detail * detail.normal_gain;
     }
     @if(WATER_FFT) {
-        let fft_s = fft_surface(ctx.p.xz, water.time);
+        let fft_s = fft_surface(in.uv, water.time);
         ctx.detail = ctx.detail * fft_s.w;
         ctx.slope = ctx.slope + fft_s.xy;
         ctx.fft_foam = fft_s.z;
@@ -120,7 +121,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
     }
     @if(WATER_COAST) {
-        edge_fade = edge_fade * smoothstep(0.0, coast_feather, min(ctx.depth, geo_depth));
+        edge_fade = edge_fade * smoothstep(0.0, coast_feather, geo_depth);
     }
     var body_distance: f32 = 1.0e6;
     @if(WATER_BODY_FOAM) {

@@ -5,6 +5,7 @@ import package::shaders::water::types::water;
 
 const COAST_TAU: f32 = 6.28318530718;
 const COAST_SLOPE_FLOOR: f32 = 0.08;
+const COAST_SLOPE_CEILING: f32 = 1.0;
 const COAST_SHORE_ZONE: f32 = 6.0;
 const COAST_LAP_DEPTH: f32 = 0.35;
 const COAST_SHOAL_DEPTH: f32 = 4.0;
@@ -49,13 +50,14 @@ fn coast_lap_band(rest_depth: f32) -> f32 {
 
 fn coast_wave(world_xz: vec2<f32>, time: f32, rest_depth: f32) -> CoastWave {
     let grad = terrain_gradient_at(world_xz);
-    let slope = max(length(grad), COAST_SLOPE_FLOOR);
+    let rise = max(length(grad), COAST_SLOPE_FLOOR);
+    let slope = min(rise, COAST_SLOPE_CEILING);
     let shore_coord = (water.water_height - terrain_height_at(world_xz)) / slope;
     let k = COAST_TAU / max(coast.swash_wavelength, 0.5);
     let wobble_arg = dot(world_xz, COAST_WOBBLE) + time * 0.13;
     let phase = k * (shore_coord + coast.swash_speed * time) + 0.4 * sin(wobble_arg);
     let band = coast_lap_band(rest_depth);
-    let dphase = k * (-grad / slope) + COAST_WOBBLE * 0.4 * cos(wobble_arg);
+    let dphase = k * (-grad / rise) + COAST_WOBBLE * 0.4 * cos(wobble_arg);
     let wave_slope = coast.swash_amplitude * band * cos(phase) * dphase;
     return CoastWave(wave_slope, band, phase);
 }

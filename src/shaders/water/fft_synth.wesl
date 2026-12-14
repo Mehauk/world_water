@@ -130,7 +130,7 @@ fn fft_synth_spectrum(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ky = fft_k(gid.y);
     let p = fft_phillips(kx, ky);
     let dk = FFT_TAU / fs.tile_size;
-    let amp = 0.5 * dk * f32(fs.size) * f32(fs.size) * sqrt(p);
+    let amp = sqrt(0.125) * dk * f32(fs.size) * f32(fs.size) * sqrt(p);
     let g = fft_gaussian(bitcast<u32>(gid.y * fs.size + gid.x) ^ (fs.seed * 0x9E3779B1u));
     textureStore(fft_h0_out, cell, vec4<f32>(g.x * amp, g.y * amp, 0.0, 0.0));
     textureStore(fft_omega_out, cell, vec4<f32>(fft_omega_at(kx, ky), 0.0, 0.0, 0.0));
@@ -159,10 +159,12 @@ fn fft_synth_frame(@builtin(global_invocation_id) gid: vec3<u32>) {
     let h_im = h0re * sn + h0im * cs - h1re * sn - h1im * cs;
     let kx = fft_k(gid.x);
     let ky = fft_k(gid.y);
-    let dx_re = -kx * h_im;
-    let dx_im = kx * h_re;
-    let dy_re = -ky * h_im;
-    let dy_im = ky * h_re;
+    let kill_x = gid.x == fs.size / 2u;
+    let kill_y = gid.y == fs.size / 2u;
+    let dx_re = select(0.0, -kx * h_im, !kill_x);
+    let dx_im = select(0.0, kx * h_re, !kill_x);
+    let dy_re = select(0.0, -ky * h_im, !kill_y);
+    let dy_im = select(0.0, ky * h_re, !kill_y);
     textureStore(fft_src_a_out, cell, vec4<f32>(h_re, dx_re, 0.0, 0.0));
     textureStore(fft_src_b_out, cell, vec4<f32>(h_im, dx_im, 0.0, 0.0));
     textureStore(fft_src_c_out, cell, vec4<f32>(dy_re, dy_im, 0.0, 0.0));
