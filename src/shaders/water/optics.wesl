@@ -9,28 +9,29 @@ const SKY_HORIZON_POWER: f32 = 0.9;
 const SKY_GLOW_POWER: f32 = 10.0;
 const SKY_GLOW_GAIN: f32 = 1.0;
 const SKY_DOWN_DAMP: f32 = 0.35;
+const SKY_DOWN_HORIZON_WEIGHT: f32 = 0.7;
+const SKY_DOWN_GAIN: f32 = 0.5;
+
+fn sky_downwelling(optics: WaterOptics) -> vec3<f32> {
+    return mix(optics.sky_zenith, optics.sky_horizon, SKY_DOWN_HORIZON_WEIGHT) * SKY_DOWN_GAIN;
+}
 
 fn water_volume_in_scatter(
     view_dir: vec3<f32>,
     normal: vec3<f32>,
     depth: f32,
-    scattering: vec3<f32>,
-    absorption: vec3<f32>,
-    sun_direction: vec3<f32>,
-    sun_illuminance: vec3<f32>,
-    ambient_illuminance: vec3<f32>,
-    phase_g: f32,
+    optics: WaterOptics,
 ) -> vec3<f32> {
     let under_dir = snell_refract(view_dir, normal, 1.0 / WATER_IOR);
-    let phase_value = schlick_phase(phase_g, dot(sun_direction, under_dir));
+    let phase_value = schlick_phase(optics.phase_g, dot(optics.sun_direction, under_dir));
     let ndv = max(dot(normal, view_dir), 0.0);
     let fresnel = fresnel_schlick(WATER_F0, ndv);
     return beer_lambert_in_scatter(
-        scattering,
-        absorption,
+        optics.scattering,
+        optics.absorption,
         depth,
-        min(sun_illuminance, vec3<f32>(1.0)),
-        ambient_illuminance,
+        min(optics.sun_illuminance, vec3<f32>(1.0)),
+        optics.ambient_illuminance + sky_downwelling(optics),
         phase_value,
         fresnel,
     );

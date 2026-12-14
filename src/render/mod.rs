@@ -798,7 +798,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::VolumeOptics,
-        default: "        if (front) {\n            let in_scatter = water_volume_in_scatter(pbr_input.V, pbr_input.N, ctx.depth, water.optics.scattering, water.optics.absorption, water.optics.sun_direction, water.optics.sun_illuminance, water.optics.ambient_illuminance, water.optics.phase_g);\n            out.color = vec4<f32>(out.color.rgb + in_scatter * edge_fade, out.color.a);\n        }\n",
+        default: "        if (front) {\n            let in_scatter = water_volume_in_scatter(pbr_input.V, pbr_input.N, ctx.depth, water.optics);\n            out.color = vec4<f32>(out.color.rgb + in_scatter * edge_fade, out.color.a);\n        }\n",
         locator: None,
     },
     ShaderSlot {
