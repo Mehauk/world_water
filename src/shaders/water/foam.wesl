@@ -13,6 +13,12 @@ const FOAM_TINT_SHADE: vec3<f32> = vec3<f32>(0.55, 0.62, 0.7);
 const FOAM_TINT_SKY: vec3<f32> = vec3<f32>(0.86, 0.93, 1.0);
 const FOAM_PATTERN_FLOOR: f32 = 0.35;
 const FOAM_PATTERN_CEIL: f32 = 0.95;
+const FOAM_CREST_TILT_FLOOR: f32 = 0.09;
+const FOAM_CREST_TILT_CEIL: f32 = 0.2;
+
+fn crest_foam(tilt: f32) -> f32 {
+    return smoothstep(FOAM_CREST_TILT_FLOOR, FOAM_CREST_TILT_CEIL, tilt);
+}
 
 fn shore_edge_mask(depth: f32, foam_width: f32) -> f32 {
     return max(1.0 - depth / foam_width, 0.0);

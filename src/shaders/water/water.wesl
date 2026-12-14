@@ -16,7 +16,7 @@ import package::shaders::water::dye::{depth_blend, depth_tint, transmitted_tint}
 import package::shaders::water::fft::fft_surface;
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
 import package::shaders::water::foam::{
-    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
+    apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
 };
 import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{refracted_probe, refracted_uv};
@@ -99,6 +99,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     @if(WATER_COAST) {
         ctx.slope = ctx.slope + coast_lap.slope;
     }
+    let swell_tilt = length(pbr_input.N.xz);
     let facing_slope = select(-ctx.slope, ctx.slope, front);
     pbr_input.N = tilt_normal(pbr_input.N, facing_slope);
 
@@ -178,6 +179,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         @if(WATER_DETAIL) {
             ctx.edge = max(ctx.edge, detail_foam(ctx.detail));
         }
+        ctx.edge = max(ctx.edge, crest_foam(swell_tilt));
         @if(WATER_BODY_FOAM) {
             ctx.edge = max(ctx.edge, body_contact_mask(body_distance));
         }
