@@ -215,7 +215,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         let extinction = water.optics.scattering + water.optics.absorption;
         let window = sky_window(pbr_input.V, pbr_input.N, water.optics) * exp(-extinction * ctx.depth);
         let net = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);
-        let mirror = underwater_reflection(pbr_input.V, pbr_input.N, ctx.depth, water.optics) * (1.0 + net);
+        let haze_column = water.optics.max_depth;
+        let mirror = underwater_reflection(pbr_input.V, pbr_input.N, haze_column, water.optics) * (1.0 + net);
         let cone_rim = 4.0 * tir * (1.0 - tir);
         let through = mix(window, mirror, tir) + water.optics.sky_horizon * cone_rim * WATER_CONE_RIM_GAIN;
         out.color = vec4<f32>(mix(out.color.rgb, through, edge_fade), edge_fade);

@@ -40,11 +40,11 @@ const SLOPE_CLAMP: f32 = 4.0;
 const FLAT_RAY: f32 = 1.0e-4;
 const NO_CROSSING: f32 = 1.0e6;
 const CROSSING_RELAX: f32 = 0.5;
-const CAUSTIC_SCALE: f32 = 2.5;
+const CAUSTIC_SCALE: f32 = 1.4;
 const CAUSTIC_SPEED: f32 = 0.6;
 const CAUSTIC_SHARPNESS: f32 = 3.0;
-const CAUSTIC_GAIN: f32 = 0.55;
-const CAUSTIC_DISPERSION: f32 = 0.06;
+const CAUSTIC_GAIN: f32 = 0.7;
+const CAUSTIC_DISPERSION: f32 = 0.02;
 
 fn surface_height(p: vec2<f32>, time: f32) -> f32 {
     let legacy = swell_height(settings.swells, p, time, 0.0);
@@ -107,7 +107,7 @@ fn meniscus_pinch(uv: vec2<f32>, submersion: f32) -> f32 {
 }
 
 fn projected_caustics(hit: vec3<f32>, time: f32, extinction: vec3<f32>) -> vec3<f32> {
-    let up = -settings.optics.sun_direction;
+    let up = settings.optics.sun_direction;
     if (up.y < 0.1) {
         return vec3<f32>(0.0);
     }
