@@ -30,6 +30,7 @@ const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
 const WATER_CONE_RIM_GAIN: f32 = 0.6;
 const WATER_SKY_GAIN: f32 = 2.0;
+const WATER_BACKFACE_FOAM: f32 = 0.2;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -191,6 +192,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
         ctx.edge = ctx.edge * edge_fade;
         ctx.foam = foam_noise_mask(ctx.edge, ctx.pattern, water.foam_strength, ctx.view_fade);
+        if (!front) {
+            ctx.foam = ctx.foam * WATER_BACKFACE_FOAM;
+        }
         if (ctx.foam > 0.0) {
             pbr_input.material.perceptual_roughness = apply_foam_roughness(pbr_input.material.perceptual_roughness, ctx.foam);
         }
