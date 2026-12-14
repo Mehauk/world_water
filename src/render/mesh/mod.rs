@@ -19,7 +19,7 @@ pub(crate) struct SeaRingHole {
 }
 
 const CLIPMAP_BASE_STEP: f32 = 0.5;
-const CLIPMAP_RING_CELLS: u32 = 64;
+pub(crate) const CLIPMAP_RING_CELLS: u32 = 64;
 pub(crate) const CLIPMAP_RINGS: u32 = 9;
 const CLIPMAP_HOLE: u32 = CLIPMAP_RING_CELLS / 4;
 pub(crate) const HOLE_SHIFT: i32 = 1;

@@ -175,7 +175,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         settings.optics.scattering,
         settings.optics.absorption,
         span,
-        settings.optics.sun_illuminance * downwelling,
+        min(settings.optics.sun_illuminance, vec3<f32>(1.0)) * downwelling,
         settings.optics.ambient_illuminance * downwelling,
         phase_value + shafts,
         0.0,

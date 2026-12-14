@@ -758,7 +758,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::DepthSample,
-        default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        @if(WATER_REFRACT) {\n            var refraction_strength: f32 = water.refraction * edge_fade;\n            @if(WATER_COAST) {\n                refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);\n            }\n            let probe = refracted_probe(in.position, refracted_uv(ctx.slope, refraction_strength, surface_view_z));\n            var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));\n            if (surface_view_z < behind_view_z) {\n                behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            }\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n        @if(!WATER_REFRACT) {\n            let behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n",
+        default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        @if(WATER_REFRACT) {\n            var refraction_strength: f32 = water.refraction * edge_fade;\n            @if(WATER_COAST) {\n                refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);\n            }\n            let probe = refracted_probe(in.position, refracted_uv(ctx.slope, refraction_strength, surface_view_z));\n            var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));\n            if (surface_view_z < behind_view_z) {\n                behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            }\n            bed_column = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n        @if(!WATER_REFRACT) {\n            let behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            bed_column = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n        ctx.depth = select(max(-surface_view_z, 0.0), bed_column, front);\n",
         locator: None,
     },
     ShaderSlot {
@@ -768,7 +768,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::FoamEdge,
-        default: "        var shore_edge = shore_edge_mask(ctx.depth, water.foam_width);\n        @if(WATER_COAST) {\n            shore_edge = shore_edge * shore_foam_lip(min(ctx.depth, geo_depth));\n        }\n        ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));\n        @if(WATER_FFT) {\n            ctx.edge = max(ctx.edge, ctx.fft_foam);\n        }\n",
+        default: "        var shore_edge = shore_edge_mask(bed_column, water.foam_width);\n        @if(WATER_COAST) {\n            shore_edge = shore_edge * shore_foam_lip(min(bed_column, geo_depth));\n        }\n        ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));\n        @if(WATER_FFT) {\n            ctx.edge = max(ctx.edge, ctx.fft_foam);\n        }\n",
         locator: None,
     },
     ShaderSlot {
@@ -1260,6 +1260,23 @@ mod tests {
             source.contains("fft_sample_vertex_layer(fft_swell_displacement")
                 && source.contains("fft_sample_vertex_layer(fft_chop_displacement"),
             "both vertex bands must go through the mip-selected sampler"
+        );
+    }
+
+    #[test]
+    fn the_vertex_mip_ramp_spans_exactly_one_clipmap_ring() {
+        use crate::render::mesh::CLIPMAP_RING_CELLS;
+        let source = include_str!("../shaders/water/fft.wesl");
+        assert!(
+            source.contains(&format!(
+                "const FFT_RING_HALF_CELLS: f32 = {:.1};",
+                (CLIPMAP_RING_CELLS / 2) as f32
+            )),
+            "the mip ramp must reach the next ring's mip exactly at the ring edge"
+        );
+        assert!(
+            source.contains("base + smoothstep(FFT_RING_BLEND, 1.0, outer)"),
+            "the mip must blend across the ring boundary instead of stepping"
         );
     }
 

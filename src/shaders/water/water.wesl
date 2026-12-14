@@ -101,6 +101,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     pbr_input.N = tilt_normal(pbr_input.N, facing_slope);
 
     ctx.depth = water.optics.max_depth;
+    var bed_column: f32 = water.optics.max_depth;
     @if(DEPTH_PREPASS) {
         let surface_view_z = depth_ndc_to_view_z(in.position.z);
         @if(WATER_REFRACT) {
@@ -113,12 +114,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             if (surface_view_z < behind_view_z) {
                 behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));
             }
-            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);
+            bed_column = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);
         }
         @if(!WATER_REFRACT) {
             let behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));
-            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);
+            bed_column = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);
         }
+        ctx.depth = select(max(-surface_view_z, 0.0), bed_column, front);
     }
     @if(WATER_COAST) {
         edge_fade = edge_fade * smoothstep(0.0, coast_feather, geo_depth);
@@ -156,14 +158,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     pbr_input.material.reflectance = pbr_input.material.reflectance * edge_fade;
     @if(WATER_COAST) {
-        let gloss_fade = smoothstep(0.0, 0.04, min(ctx.depth, geo_depth));
+        let gloss_fade = smoothstep(0.0, 0.04, min(bed_column, geo_depth));
         pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness + 0.25 * (1.0 - gloss_fade), 0.0, 1.0);
     }
 
     @if(WATER_FOAM) {
-        var shore_edge = shore_edge_mask(ctx.depth, water.foam_width);
+        var shore_edge = shore_edge_mask(bed_column, water.foam_width);
         @if(WATER_COAST) {
-            shore_edge = shore_edge * shore_foam_lip(min(ctx.depth, geo_depth));
+            shore_edge = shore_edge * shore_foam_lip(min(bed_column, geo_depth));
         }
         ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));
         @if(WATER_FFT) {
@@ -209,7 +211,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     if (!front) {
         let mirror = underwater_reflection(pbr_input.V, pbr_input.N, water.optics);
-        out.color = vec4<f32>(mix(out.color.rgb, mirror, tir * edge_fade), out.color.a);
+        out.color = vec4<f32>(mix(out.color.rgb, mirror, tir * edge_fade), tir * edge_fade);
     }
 
     if (front) {

@@ -35,11 +35,16 @@ fn fft_chop_atten(cam_dist: f32) -> f32 {
     return 1.0 - smoothstep(fft.chop_fade_start, fft.chop_fade_end, cam_dist);
 }
 
-fn fft_vertex_lod(tile_size: f32, edge_len: f32) -> f32 {
+const FFT_RING_HALF_CELLS: f32 = 32.0;
+const FFT_RING_BLEND: f32 = 0.6;
+
+fn fft_vertex_lod(tile_size: f32, edge_len: f32, cam_dist: f32) -> f32 {
     if (edge_len <= 0.0) {
         return 0.0;
     }
-    return max(log2(edge_len * FFT_TILE_TEXELS / tile_size), 0.0);
+    let base = max(log2(edge_len * FFT_TILE_TEXELS / tile_size), 0.0);
+    let outer = cam_dist / (edge_len * FFT_RING_HALF_CELLS);
+    return base + smoothstep(FFT_RING_BLEND, 1.0, outer);
 }
 
 fn fft_sample_vertex_layer(
@@ -50,26 +55,27 @@ fn fft_sample_vertex_layer(
     period: f32,
     frames: u32,
     edge_len: f32,
+    cam_dist: f32,
 ) -> vec4<f32> {
     let uv = xz / tile_size;
     let f = fft_frame(time, period, frames);
-    let lod = fft_vertex_lod(tile_size, edge_len);
+    let lod = fft_vertex_lod(tile_size, edge_len, cam_dist);
     let a = textureSampleLevel(tex, fft_sampler, uv, i32(f.x), lod);
     let b = textureSampleLevel(tex, fft_sampler, uv, i32(f.y), lod);
     return mix(a, b, f.z);
 }
 
 fn fft_vertex_displacement(xz: vec2<f32>, time: f32, cam_dist: f32, edge_len: f32) -> vec3<f32> {
-    let swell = fft_sample_vertex_layer(fft_swell_displacement, xz, time, fft.swell_tile_size, fft.swell_period, fft.frames, edge_len);
-    let chop = fft_sample_vertex_layer(fft_chop_displacement, xz, time, fft.chop_tile_size, fft.chop_period, fft.frames, edge_len);
+    let swell = fft_sample_vertex_layer(fft_swell_displacement, xz, time, fft.swell_tile_size, fft.swell_period, fft.frames, edge_len, cam_dist);
+    let chop = fft_sample_vertex_layer(fft_chop_displacement, xz, time, fft.chop_tile_size, fft.chop_period, fft.frames, edge_len, cam_dist);
     let swell_w = fft.swell_strength * fft_swell_atten(cam_dist);
     let chop_w = fft.chop_strength * fft_chop_atten(cam_dist);
     return swell.xyz * swell_w + chop.xyz * chop_w;
 }
 
 fn fft_vertex_slope(xz: vec2<f32>, time: f32, cam_dist: f32, edge_len: f32) -> vec2<f32> {
-    let swell = fft_sample_vertex_layer(fft_swell_derivatives, xz, time, fft.swell_tile_size, fft.swell_period, fft.frames, edge_len);
-    let chop = fft_sample_vertex_layer(fft_chop_derivatives, xz, time, fft.chop_tile_size, fft.chop_period, fft.frames, edge_len);
+    let swell = fft_sample_vertex_layer(fft_swell_derivatives, xz, time, fft.swell_tile_size, fft.swell_period, fft.frames, edge_len, cam_dist);
+    let chop = fft_sample_vertex_layer(fft_chop_derivatives, xz, time, fft.chop_tile_size, fft.chop_period, fft.frames, edge_len, cam_dist);
     let swell_w = fft.swell_strength * fft_swell_atten(cam_dist);
     let chop_w = fft.chop_strength * fft_chop_atten(cam_dist);
     return swell.xy * swell_w + chop.xy * chop_w;
