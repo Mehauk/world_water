@@ -5,9 +5,9 @@ import package::shaders::water::optics_types::WaterOptics;
 
 const WATER_IOR: f32 = 1.333;
 const WATER_F0: f32 = 0.02;
-const SKY_HORIZON_POWER: f32 = 0.45;
-const SKY_GLOW_POWER: f32 = 24.0;
-const SKY_GLOW_GAIN: f32 = 0.6;
+const SKY_HORIZON_POWER: f32 = 0.9;
+const SKY_GLOW_POWER: f32 = 10.0;
+const SKY_GLOW_GAIN: f32 = 1.0;
 const SKY_DOWN_DAMP: f32 = 0.35;
 
 fn water_volume_in_scatter(

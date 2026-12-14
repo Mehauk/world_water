@@ -29,6 +29,7 @@ const WATER_VIEW_FADE_RANGE: f32 = 60.0;
 const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
 const WATER_CONE_RIM_GAIN: f32 = 0.6;
+const WATER_SKY_GAIN: f32 = 2.0;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -222,7 +223,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     if (front) {
         let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);
-        out.color = vec4<f32>(out.color.rgb + view.exposure * sky * edge_fade * (1.0 - ctx.foam), out.color.a);
+        out.color = vec4<f32>(out.color.rgb + sky * WATER_SKY_GAIN * edge_fade * (1.0 - ctx.foam), out.color.a);
     }
 
     @if(WATER_OPTICS) {
