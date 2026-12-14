@@ -257,7 +257,7 @@ impl Default for WaterDetail {
             blend_a: 0.75,
             blend_b: 0.25,
             normal_gain: 0.22,
-            foam_gain: 0.025,
+            foam_gain: 0.6,
             pad0: 0.0,
         }
     }
