@@ -8,6 +8,7 @@ import package::shaders::water::swell_types::{shore_horiz_damp, shore_vert_damp,
 import package::shaders::water::swells::swells;
 import package::shaders::water::types::water;
 import package::shaders::water::wake::wake_effects;
+import package::shaders::water::wave_grid::wave_grid_height;
 
 struct WaterSurfaceShape {
     world: vec3<f32>,
@@ -43,6 +44,7 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
     }
     let wake = wake_effects(swell_rest, water.time);
     disp = vec3<f32>(disp.x, disp.y + wake.x, disp.z);
+    disp = vec3<f32>(disp.x, disp.y + wave_grid_height(swell_rest), disp.z);
     let horiz_damp = shore_horiz_damp(rest_depth);
     disp = vec3<f32>(disp.x * horiz_damp, disp.y, disp.z * horiz_damp);
     let displaced = swell_rest + disp.xz;

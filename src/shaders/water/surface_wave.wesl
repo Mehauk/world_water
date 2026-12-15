@@ -1,14 +1,20 @@
+import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_r};
+
 struct SurfaceWaveSim {
     alpha: f32,
     beta: f32,
     damping: f32,
     size: u32,
     toroidal: u32,
-    pad0: u32,
+    sponge: f32,
     offset_x: i32,
     offset_y: i32,
     advance_x: i32,
     advance_y: i32,
+    texel: f32,
+    water_height: f32,
+    sponge_damp: f32,
+    obstacle_count: u32,
 }
 
 @group(0) @binding(0)
@@ -30,10 +36,22 @@ var sw_next: texture_storage_2d<r32float, write>;
 var sw_impulse: texture_2d<f32>;
 
 @group(0) @binding(6)
-var sw_prev_rw: texture_storage_2d<r32float, write>;
+var sw_prev_rw: texture_storage_2d<r32float, read_write>;
 
 @group(0) @binding(7)
 var sw_older_rw: texture_storage_2d<r32float, write>;
+
+@group(0) @binding(8)
+var sw_terrain: texture_2d<f32>;
+
+@group(0) @binding(9)
+var<uniform> sw_terrain_field: WorldField;
+
+@group(0) @binding(10)
+var<uniform> sw_obstacles: array<vec4<f32>, 4>;
+
+@group(0) @binding(11)
+var sw_boundary_rw: texture_storage_2d<r32float, write>;
 
 fn sw_wrap(cell: vec2<i32>) -> vec2<i32> {
     let size = i32(sw_sim.size);
@@ -84,8 +102,40 @@ fn surface_wave_step(@builtin(global_invocation_id) gid: vec3<u32>) {
         + sw_neighbour(vec2<i32>(here.x, here.y + 1), held)
         + sw_neighbour(vec2<i32>(here.x, here.y - 1), held);
     let older = textureLoad(sw_older, here, 0).x;
-    let next = sw_sim.damping * (held + sw_sim.beta * (held - older) + sw_sim.alpha * (sum - 4.0 * held));
+    let size = f32(sw_sim.size);
+    let edge = min(
+        min(f32(gid.x), size - 1.0 - f32(gid.x)),
+        min(f32(gid.y), size - 1.0 - f32(gid.y)),
+    );
+    let sponge = mix(sw_sim.sponge_damp, 1.0, smoothstep(0.0, max(sw_sim.sponge, 1.0), edge));
+    let next = sponge * sw_sim.damping * (held + sw_sim.beta * (held - older) + sw_sim.alpha * (sum - 4.0 * held));
     textureStore(sw_next, here, vec4<f32>(next, 0.0, 0.0, 0.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn surface_wave_boundary(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= sw_sim.size || gid.y >= sw_sim.size) {
+        return;
+    }
+    let here = sw_sim_index(vec2<i32>(i32(gid.x), i32(gid.y)));
+    var blocked: f32 = 0.0;
+    if (sw_terrain_field.inv_size.x > 0.0) {
+        let world = (vec2<f32>(
+            f32(gid.x) + f32(sw_sim.offset_x),
+            f32(gid.y) + f32(sw_sim.offset_y),
+        ) + vec2<f32>(0.5)) * sw_sim.texel;
+        if (field2d_sample_r(sw_terrain, sw_terrain_field, world) > sw_sim.water_height) {
+            blocked = 1.0;
+        }
+        let discs = min(sw_sim.obstacle_count, 4u);
+        for (var i: u32 = 0u; i < discs; i = i + 1u) {
+            let disc = sw_obstacles[i];
+            if (length(world - disc.xy) < disc.z) {
+                blocked = 1.0;
+            }
+        }
+    }
+    textureStore(sw_boundary_rw, here, vec4<f32>(blocked, 0.0, 0.0, 0.0));
 }
 
 fn sw_in_strip(line: i32, start: i32, strips: i32) -> bool {
@@ -125,6 +175,6 @@ fn surface_wave_stamp(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let impulse = textureLoad(sw_impulse, here, 0).x;
-    let held = textureLoad(sw_prev, here, 0).x;
+    let held = textureLoad(sw_prev_rw, here).x;
     textureStore(sw_prev_rw, here, vec4<f32>(held + impulse, 0.0, 0.0, 0.0));
 }

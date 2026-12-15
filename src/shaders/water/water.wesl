@@ -24,6 +24,7 @@ import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
 import package::shaders::water::types::{WaterContext, water};
 import package::shaders::water::wake::wake_effects;
+import package::shaders::water::wave_grid::wave_grid_slope;
 
 const WATER_VIEW_FADE_RANGE: f32 = 60.0;
 const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
@@ -97,6 +98,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         ctx.ripple = ripple_slope(ctx.p.xz, water.time);
         ctx.slope = ctx.slope + ctx.ripple * water.ripple_normal;
     }
+    ctx.slope = ctx.slope + wave_grid_slope(ctx.p.xz);
     let wake = wake_effects(ctx.p.xz, water.time);
     ctx.slope = ctx.slope + wake.yz;
     @if(WATER_COAST) {

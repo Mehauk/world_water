@@ -40,6 +40,7 @@ use crate::simulation::{scalar_placeholder_image, terrain_sampler};
 pub mod mesh;
 pub mod prepass;
 pub mod surface_prepass;
+pub mod surface_wave;
 
 pub const MAX_RIPPLES: usize = 32;
 pub const MAX_SWELLS: usize = 4;
@@ -577,6 +578,10 @@ pub struct WaterMaterialExt {
     pub wakes: WakeSet,
     #[uniform(120)]
     pub coast_settings: WaterCoast,
+    #[texture(121, sample_type = "float", filterable = false)]
+    pub surface_wave: Handle<Image>,
+    #[uniform(122)]
+    pub surface_wave_field: surface_wave::SurfaceWaveUniform,
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
@@ -613,6 +618,8 @@ impl Default for WaterMaterialExt {
             dynamic_params: default(),
             wakes: default(),
             coast_settings: default(),
+            surface_wave: default(),
+            surface_wave_field: default(),
             foam: true,
             optics: true,
             ripples: true,
@@ -912,6 +919,7 @@ pub(crate) fn setup_water_surface(
             body_sdf: empty_sdf_image(&mut images),
             terrain_height: placeholder_terrain_image(&mut images),
             flood_depth: scalar_placeholder_image(&mut images, 1.0),
+            surface_wave: scalar_placeholder_image(&mut images, 0.0),
             swell_displacement: placeholder.clone(),
             swell_derivatives: placeholder.clone(),
             chop_displacement: placeholder.clone(),
