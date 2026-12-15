@@ -124,8 +124,9 @@ fn the_composed_water_fragment_shader_validates_as_wgsl() {
             "the analytic wake must cross-fade with the near-field wave grid"
         );
         assert!(
-            wgsl.contains("dpdx"),
-            "the detail octaves must be gated by the screen-space footprint"
+            wgsl.contains("detail_footprint") && wgsl.contains("clip_from_world"),
+            "the detail octaves must be gated by an analytic footprint, since screen derivatives \
+             jump across clipmap ring boundaries"
         );
         assert_eq!(
             wgsl.contains("fft_surface"),

@@ -325,9 +325,6 @@ fn wake_far_field(world_xz: vec2<f32>) -> f32 {
 
 fn wake_effects(p: vec2<f32>, time: f32) -> vec4<f32> {
     let far = wake_far_field(p);
-    if (far <= 0.0) {
-        return vec4<f32>(0.0);
-    }
     var total = vec4<f32>(0.0);
     for (var head: u32 = 0u; head < WAKE_HEADS; head = head + 1u) {
         total = total + wake_head_effects(wakes.heads[head], p, time);
@@ -338,5 +335,5 @@ fn wake_effects(p: vec2<f32>, time: f32) -> vec4<f32> {
         }
         total = total + wake_surge_effects(wakes.surges[index], p, time);
     }
-    return total * far;
+    return vec4<f32>(total.xyz * far, total.w);
 }

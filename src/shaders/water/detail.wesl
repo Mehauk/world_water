@@ -27,7 +27,9 @@ const DETAIL_FINE_TRAVEL: f32 = 2.6;
 const DETAIL_FLOW_LOOP: f32 = 16.0;
 const DETAIL_FLOW_GAIN: f32 = 0.8;
 const DETAIL_LEAN_STRETCH: f32 = 0.35;
-const DETAIL_SAMPLES_PER_WAVELENGTH: f32 = 6.0;
+const DETAIL_RESOLVE_NEAR: f32 = 0.5;
+const DETAIL_RESOLVE_FAR: f32 = 3.0;
+const DETAIL_FACING_FLOOR: f32 = 0.02;
 const DETAIL_FLOW_ALIGN: f32 = 0.6;
 
 struct DetailField {
@@ -154,7 +156,14 @@ fn noise_gradient(p: vec2<f32>, step: f32) -> vec2<f32> {
 }
 
 fn detail_resolved(wavelength: f32, footprint: f32) -> f32 {
-    return smoothstep(footprint, footprint * DETAIL_SAMPLES_PER_WAVELENGTH, wavelength);
+    return smoothstep(footprint * DETAIL_RESOLVE_NEAR, footprint * DETAIL_RESOLVE_FAR, wavelength);
+}
+
+fn detail_footprint(world: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>, focal_px: f32) -> f32 {
+    let to_eye = eye - world;
+    let distance = max(length(to_eye), 1.0e-2);
+    let facing = max(abs(dot(normal, to_eye / distance)), DETAIL_FACING_FLOOR);
+    return max(distance / (focal_px * sqrt(facing)), 1.0e-3);
 }
 
 fn detail_covariance(variance: f32, flow: vec2<f32>) -> vec3<f32> {
@@ -199,9 +208,10 @@ fn detail_field(p: vec2<f32>, time: f32, footprint: f32, flow: vec2<f32>) -> Det
     let fine = noise_gradient(scrolled * finer - travel * DETAIL_FINE_TRAVEL, detail.gradient_step / finer) * DETAIL_FINE_WEIGHT * finer;
 
     let slope = (slow * slow_kept + fast * fast_kept + fine * fine_kept) / max(energy, 1.0e-3);
-    var cov = detail_covariance(dot(slow, slow) * (1.0 - slow_kept), flow);
-    cov = cov + detail_covariance(dot(fast, fast) * (1.0 - fast_kept), flow);
-    cov = cov + detail_covariance(dot(fine, fine) * (1.0 - fine_kept), flow);
+    let lean_scale = detail.normal_gain / max(energy, 1.0e-3);
+    var cov = detail_covariance(dot(slow, slow) * (1.0 - slow_kept) * lean_scale * lean_scale, flow);
+    cov = cov + detail_covariance(dot(fast, fast) * (1.0 - fast_kept) * lean_scale * lean_scale, flow);
+    cov = cov + detail_covariance(dot(fine, fine) * (1.0 - fine_kept) * lean_scale * lean_scale, flow);
     return DetailField(slope, cov);
 }
 

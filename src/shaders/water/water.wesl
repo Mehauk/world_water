@@ -10,7 +10,7 @@ import bevy_shader_kit::shaders::math::normal::tilt_normal;
 import package::shaders::water::body::body_hull_distance;
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
 import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_vert_damp, coast_wave};
-import package::shaders::water::detail::{detail, detail_field, detail_foam};
+import package::shaders::water::detail::{detail, detail_field, detail_footprint, detail_foam};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
@@ -101,7 +101,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     ctx.fft_foam = 0.0;
     var lean_cov: vec3<f32> = vec3<f32>(0.0);
     @if(WATER_DETAIL) {
-        let footprint = max(length(dpdx(ctx.p.xz)) + length(dpdy(ctx.p.xz)), 1.0e-3);
+        let focal_px = view.viewport.w * 0.5 * view.clip_from_world[1][1];
+        let footprint = detail_footprint(ctx.p, pbr_input.N, view.world_position, focal_px);
         let field = detail_field(ctx.p.xz, water.time, footprint, vt_bound_flow(ctx.p.xz));
         ctx.detail = field.slope;
         ctx.slope = ctx.detail * detail.normal_gain;

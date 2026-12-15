@@ -971,7 +971,7 @@ const WATER_SHADER_SOURCE: &str = include_str!("../shaders/water/water.wesl");
 const WATER_SLOTS: [ShaderSlot; 13] = [
     ShaderSlot {
         hook: ShaderHook::SurfaceDetail,
-        default: "    @if(WATER_DETAIL) {\n        let footprint = max(length(dpdx(ctx.p.xz)) + length(dpdy(ctx.p.xz)), 1.0e-3);\n        let field = detail_field(ctx.p.xz, water.time, footprint, vt_bound_flow(ctx.p.xz));\n        ctx.detail = field.slope;\n        ctx.slope = ctx.detail * detail.normal_gain;\n        lean_cov = field.cov;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(in.uv, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy * body_material.waves.fft;\n        ctx.fft_foam = fft_s.z * body_material.waves.fft;\n    }\n",
+        default: "    @if(WATER_DETAIL) {\n        let focal_px = view.viewport.w * 0.5 * view.clip_from_world[1][1];\n        let footprint = detail_footprint(ctx.p, pbr_input.N, view.world_position, focal_px);\n        let field = detail_field(ctx.p.xz, water.time, footprint, vt_bound_flow(ctx.p.xz));\n        ctx.detail = field.slope;\n        ctx.slope = ctx.detail * detail.normal_gain;\n        lean_cov = field.cov;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(in.uv, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy * body_material.waves.fft;\n        ctx.fft_foam = fft_s.z * body_material.waves.fft;\n    }\n",
         locator: None,
     },
     ShaderSlot {
@@ -1791,6 +1791,11 @@ mod tests {
         assert!(
             detail.contains("atan2(align.y, align.x)"),
             "hex tiles must rotate toward the local flow"
+        );
+        assert!(
+            detail.contains("lean_scale * lean_scale"),
+            "the LEAN covariance must carry the same normal gain the kept octaves get, or the \
+             roughness it replaces is far rougher than the normals it stands in for"
         );
         let water = include_str!("../shaders/water/water.wesl");
         assert!(
