@@ -63,6 +63,10 @@ pub const COAST_LAP_DEPTH: f32 = 0.35;
 pub const COAST_SLOPE_FLOOR: f32 = 0.08;
 pub const COAST_SLOPE_CEILING: f32 = 1.0;
 pub const COAST_WOBBLE: Vec2 = Vec2::new(0.31, 0.47);
+pub const COAST_GRAVITY: f32 = 9.81;
+pub const COAST_BREAK_DEPTH: f32 = 1.5;
+pub const COAST_CREST_SKEW: f32 = 0.35;
+pub const COAST_SHOAL_FLOOR: f32 = 0.05;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
@@ -335,6 +339,50 @@ impl WaterCoast {
         self.swash_reach.max(0.05)
     }
 
+    pub fn wavelength(&self) -> f32 {
+        self.swash_wavelength.max(0.5)
+    }
+
+    pub fn cutoff_depth(&self) -> f32 {
+        self.wavelength() / TAU
+    }
+
+    pub fn wavenumber0(&self) -> f32 {
+        TAU / self.wavelength()
+    }
+
+    pub fn omega(&self) -> f32 {
+        self.wavenumber0() * self.swash_speed.max(0.01)
+    }
+
+    pub fn phase_speed(&self, depth: f32) -> f32 {
+        (COAST_GRAVITY * depth.clamp(0.0, self.cutoff_depth())).sqrt()
+    }
+
+    pub fn wavenumber(&self, depth: f32) -> f32 {
+        let shoaled = depth.clamp(0.0, self.cutoff_depth());
+        self.wavenumber0() * (self.cutoff_depth() / shoaled.max(COAST_SHOAL_FLOOR)).sqrt()
+    }
+
+    pub fn shoal_phase(&self, depth: f32, slope: f32) -> f32 {
+        let cutoff = self.cutoff_depth();
+        let shoaled = depth.clamp(0.0, cutoff);
+        let deep = (depth - cutoff).max(0.0);
+        self.wavenumber0() * (2.0 * (cutoff * shoaled).sqrt() + deep) / slope
+    }
+
+    pub fn break_skew(&self, rest_depth: f32) -> f32 {
+        COAST_CREST_SKEW * (1.0 - smoothstep(0.0, COAST_BREAK_DEPTH, rest_depth))
+    }
+
+    pub fn crest(&self, phase: f32, skew: f32) -> f32 {
+        phase.sin() + skew * (2.0 * phase).sin()
+    }
+
+    pub fn crest_slope(&self, phase: f32, skew: f32) -> f32 {
+        phase.cos() + 2.0 * skew * (2.0 * phase).cos()
+    }
+
     pub fn vert_damp(&self, rest_depth: f32) -> f32 {
         let deep = smoothstep(0.0, SHOAL_DEPTH, rest_depth);
         let shallow = lerp(self.lap_scale, 1.0, deep);
@@ -348,7 +396,8 @@ impl WaterCoast {
     }
 
     pub fn swash_at(&self, rest_depth: f32, phase: f32) -> f32 {
-        self.swash_amplitude * self.lap_band(rest_depth) * phase.sin()
+        let skew = self.break_skew(rest_depth);
+        self.swash_amplitude * self.lap_band(rest_depth) * self.crest(phase, skew)
     }
 }
 
@@ -1897,6 +1946,83 @@ mod tests {
         );
         assert!(coast.swash_at(0.0, std::f32::consts::FRAC_PI_2) > 0.0);
         assert_eq!(coast.swash_at(10.0, std::f32::consts::FRAC_PI_2), 0.0, "no lap in deep water");
+    }
+
+    #[test]
+    fn waves_shorten_as_they_shoal() {
+        let coast = WaterCoast::default();
+        let cutoff = coast.cutoff_depth();
+        assert!((coast.wavenumber(cutoff * 3.0) - coast.wavenumber0()).abs() < 1.0e-5);
+        assert!((coast.wavenumber(cutoff) - coast.wavenumber0()).abs() < 1.0e-5);
+        let mid = coast.wavenumber(cutoff * 0.25);
+        assert!(mid > coast.wavenumber0());
+        assert!((mid / coast.wavenumber0() - 2.0).abs() < 1.0e-4, "k scales as 1/sqrt(h)");
+        assert!(coast.wavenumber(0.0) >= mid);
+    }
+
+    #[test]
+    fn the_shoal_phase_is_monotonic_and_smooth_across_the_cutoff() {
+        let coast = WaterCoast::default();
+        let cutoff = coast.cutoff_depth();
+        let step = cutoff / 200.0;
+        let mut previous = coast.shoal_phase(cutoff * 0.2, 0.4);
+        let mut previous_rate = 0.0;
+        let mut depth = cutoff * 0.2;
+        while depth < cutoff * 2.0 {
+            depth += step;
+            let phase = coast.shoal_phase(depth, 0.4);
+            assert!(phase > previous, "phase must grow offshore at {depth} m");
+            let rate = (phase - previous) / step;
+            if previous_rate > 0.0 {
+                assert!(
+                    (rate - previous_rate).abs() <= 0.1 * previous_rate,
+                    "phase gradient jumps at {depth} m: {rate} after {previous_rate}"
+                );
+            }
+            previous_rate = rate;
+            previous = phase;
+        }
+    }
+
+    #[test]
+    fn the_crest_steepens_only_where_the_wave_breaks() {
+        let coast = WaterCoast::default();
+        assert!((coast.break_skew(0.0) - COAST_CREST_SKEW).abs() < 1.0e-6);
+        assert!(coast.break_skew(0.5) < coast.break_skew(0.0));
+        assert_eq!(coast.break_skew(COAST_BREAK_DEPTH), 0.0);
+        assert_eq!(coast.break_skew(9.0), 0.0);
+    }
+
+    #[test]
+    fn a_skewed_crest_peaks_early() {
+        let coast = WaterCoast::default();
+        assert!((coast.crest(std::f32::consts::FRAC_PI_2, 0.0) - 1.0).abs() < 1.0e-6);
+        let mut peak = f32::MIN;
+        let mut peak_phase = 0.0;
+        for step in 0..4096 {
+            let phase = step as f32 * TAU / 4096.0;
+            let value = coast.crest(phase, COAST_CREST_SKEW);
+            if value > peak {
+                peak = value;
+                peak_phase = phase;
+            }
+        }
+        assert!(peak > 1.0, "the skew must add height to the crest");
+        assert!(
+            peak_phase < std::f32::consts::FRAC_PI_2,
+            "the crest leans shoreward, peaked at {peak_phase}"
+        );
+    }
+
+    #[test]
+    fn the_cpu_coast_mirrors_the_shader() {
+        let source = include_str!("../shaders/water/coast.wesl");
+        assert!(source.contains("sin(phase) + skew * sin(2.0 * phase)"));
+        assert!(source.contains("cos(phase) + 2.0 * skew * cos(2.0 * phase)"));
+        assert!(source.contains(&format!("COAST_GRAVITY: f32 = {COAST_GRAVITY}")));
+        assert!(source.contains(&format!("COAST_CREST_SKEW: f32 = {COAST_CREST_SKEW}")));
+        assert!(source.contains(&format!("COAST_BREAK_DEPTH: f32 = {COAST_BREAK_DEPTH}")));
+        assert!(source.contains(&format!("COAST_SHOAL_FLOOR: f32 = {COAST_SHOAL_FLOOR}")));
     }
 
     #[test]

@@ -437,10 +437,9 @@ pub fn coast_phase_at(
 ) -> f32 {
     let gradient = terrain_gradient(bed, x, z);
     let slope = gradient.length().clamp(COAST_SLOPE_FLOOR, COAST_SLOPE_CEILING);
-    let shore_coord = (sea_level - bed.ground_height(x, z)) / slope;
-    let k = TAU / coast.swash_wavelength.max(0.5);
+    let depth = (sea_level - bed.ground_height(x, z)).max(0.0);
     let wobble_arg = x * COAST_WOBBLE.x + z * COAST_WOBBLE.y + time * COAST_WOBBLE_RATE;
-    k * (shore_coord + coast.swash_speed * time) + 0.4 * wobble_arg.sin()
+    coast.shoal_phase(depth, slope) + coast.omega() * time + 0.4 * wobble_arg.sin()
 }
 
 pub(crate) fn poll_fft_bake(

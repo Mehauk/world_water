@@ -76,7 +76,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     var geo_depth: f32 = water.optics.max_depth;
     var edge_fade: f32 = flood_fade(flood);
-    var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0);
+    var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0, 0.0);
     var coast_feather: f32 = coast.feather_depth;
     var wake_damp: f32 = 1.0;
     @if(WATER_COAST) {
