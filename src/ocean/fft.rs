@@ -639,13 +639,32 @@ pub fn spawn_fft_bake() -> FftBakeReceiver {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct FftWaterTextures {
     pub ready: bool,
+    pub live: bool,
+    pub cascades: [crate::ocean::gpu_fft::FftCascade; 3],
     pub swell_displacement: Handle<Image>,
     pub swell_derivatives: Handle<Image>,
     pub chop_displacement: Handle<Image>,
     pub chop_derivatives: Handle<Image>,
+    pub cap_derivatives: Handle<Image>,
+}
+
+impl Default for FftWaterTextures {
+    fn default() -> Self {
+        use crate::ocean::gpu_fft::FftCascade;
+        Self {
+            ready: false,
+            live: false,
+            cascades: [FftCascade::SWELL, FftCascade::MID, FftCascade::CAPILLARY],
+            swell_displacement: Handle::default(),
+            swell_derivatives: Handle::default(),
+            chop_displacement: Handle::default(),
+            chop_derivatives: Handle::default(),
+            cap_derivatives: Handle::default(),
+        }
+    }
 }
 
 pub fn fft_sampler_descriptor() -> ImageSamplerDescriptor {

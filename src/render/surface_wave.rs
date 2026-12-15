@@ -513,14 +513,14 @@ fn layout_step() -> BindGroupLayoutDescriptor {
     }
 }
 
-#[derive(Default)]
-struct StagedUniform {
+#[derive(Default, Clone)]
+pub(crate) struct StagedUniform {
     buffer: Option<Buffer>,
     bytes: Vec<u8>,
 }
 
 impl StagedUniform {
-    fn sync<T>(
+    pub(crate) fn sync<T>(
         &mut self,
         device: &RenderDevice,
         queue: &RenderQueue,
@@ -541,7 +541,7 @@ impl StagedUniform {
         }
     }
 
-    fn resource(&self) -> Option<BindingResource<'_>> {
+    pub(crate) fn resource(&self) -> Option<BindingResource<'_>> {
         Some(self.buffer.as_ref()?.as_entire_binding().into())
     }
 }

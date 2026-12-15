@@ -120,6 +120,9 @@ impl SurfaceForcing {
             wind_direction: self.wind_direction,
             gamma: 3.3,
             loop_period,
+            choppiness: 0.9,
+            min_wavelength: crate::ocean::gpu_fft::NO_BAND.0,
+            max_wavelength: crate::ocean::gpu_fft::NO_BAND.1,
         }
     }
 }

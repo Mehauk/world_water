@@ -80,6 +80,7 @@ impl Plugin for WaterKitPlugin {
         app.add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .add_plugins(PostProcessPlugin::<UnderwaterPostProcess>::default())
             .add_plugins(render::surface_prepass::WaterSurfacePrepassPlugin)
+            .add_plugins(ocean::gpu_fft::GpuFftPlugin)
             .add_plugins(render::surface_wave::SurfaceWaveGpuPlugin)
             .add_plugins(render::foam_trail::FoamTrailGpuPlugin)
             .add_plugins(render::swe::SweGpuPlugin)

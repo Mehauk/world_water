@@ -6,6 +6,7 @@ use crate::SeaBed;
 use crate::ocean::fft::{
     FftBakeReceiver, FftSwellField, FftWaterTextures, fft_derivatives_image, fft_displacement_image,
 };
+use crate::ocean::quality::WaterQualityConfig;
 use crate::render::{
     COAST_SLOPE_CEILING, COAST_SLOPE_FLOOR, COAST_WOBBLE, SwellSet, SwellWave, WaterCaustics,
     WaterCoast, WaterDetail, WaterDye, WaterOptics, shore_vert_damp,
@@ -447,6 +448,7 @@ pub(crate) fn poll_fft_bake(
     receiver: Option<Res<FftBakeReceiver>>,
     mut images: ResMut<Assets<Image>>,
     textures: Option<ResMut<FftWaterTextures>>,
+    quality: Option<Res<WaterQualityConfig>>,
     mut sea_state: ResMut<SeaState>,
 ) {
     let Some(receiver) = receiver else {
@@ -482,14 +484,17 @@ pub(crate) fn poll_fft_bake(
         chop.frames,
         chop.mip_levels
     );
-    let swell_displacement_image = fft_displacement_image(&swell);
-    let swell_derivatives_image = fft_derivatives_image(&swell);
-    let chop_displacement_image = fft_displacement_image(&chop);
-    let chop_derivatives_image = fft_derivatives_image(&chop);
-    let swell_displacement = images.add(swell_displacement_image);
-    let swell_derivatives = images.add(swell_derivatives_image);
-    let chop_displacement = images.add(chop_displacement_image);
-    let chop_derivatives = images.add(chop_derivatives_image);
+    let live = quality.as_ref().is_some_and(|quality| quality.fft_live);
+    if live {
+        sea_state.fft_swell = Some(swell.swell_field);
+        sea_state.fft_chop = Some(chop.swell_field);
+        commands.remove_resource::<FftBakeReceiver>();
+        return;
+    }
+    let swell_displacement = images.add(fft_displacement_image(&swell));
+    let swell_derivatives = images.add(fft_derivatives_image(&swell));
+    let chop_displacement = images.add(fft_displacement_image(&chop));
+    let chop_derivatives = images.add(fft_derivatives_image(&chop));
     if let Some(mut textures) = textures {
         textures.ready = true;
         textures.swell_displacement = swell_displacement;

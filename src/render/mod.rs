@@ -35,6 +35,7 @@ use crate::ocean::fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FFT_FRAMES, FftWaterTextures,
     SWELL_FADE, SWELL_LOOP_PERIOD, SWELL_TILE_SIZE, fft_placeholder_image, spawn_fft_bake,
 };
+use crate::ocean::gpu_fft::FftCascade;
 use crate::render::mesh::{
     CLIPMAP_RINGS, HOLE_AXES, HOLE_SHIFT, HOLE_VARIANTS, Sea, SeaRing, SeaRingHole,
     build_water_clipmap_ring, hole_variant, ring_step,
@@ -384,10 +385,16 @@ pub struct FftWaterParams {
     pub chop_strength: f32,
     pub chop_fade_start: f32,
     pub chop_fade_end: f32,
+    pub cap_tile_size: f32,
+    pub cap_period: f32,
+    pub cap_strength: f32,
+    pub cap_fade_start: f32,
+    pub cap_fade_end: f32,
     pub whitecap_threshold: f32,
     pub whitecap_gain: f32,
     pub frames: u32,
     pub pad0: u32,
+    pub pad1: u32,
 }
 
 impl Default for FftWaterParams {
@@ -403,10 +410,16 @@ impl Default for FftWaterParams {
             chop_strength: 0.7,
             chop_fade_start: CHOP_FADE.0,
             chop_fade_end: CHOP_FADE.1,
+            cap_tile_size: crate::ocean::gpu_fft::FftCascade::CAPILLARY.tile_size,
+            cap_period: 1.0,
+            cap_strength: 0.35,
+            cap_fade_start: crate::ocean::gpu_fft::FftCascade::CAPILLARY.fade_start,
+            cap_fade_end: crate::ocean::gpu_fft::FftCascade::CAPILLARY.fade_end,
             whitecap_threshold: 0.45,
             whitecap_gain: 1.0,
             frames: FFT_FRAMES,
             pad0: 0,
+            pad1: 0,
         }
     }
 }
@@ -575,6 +588,8 @@ pub struct WaterMaterialExt {
     pub chop_displacement: Handle<Image>,
     #[texture(112, dimension = "2d_array")]
     pub chop_derivatives: Handle<Image>,
+    #[texture(134, dimension = "2d_array")]
+    pub cap_derivatives: Handle<Image>,
     #[uniform(114)]
     pub terrain_field: WorldField,
     #[texture(115, sample_type = "float", filterable = false)]
@@ -646,6 +661,7 @@ impl Default for WaterMaterialExt {
             swell_derivatives: default(),
             chop_displacement: default(),
             chop_derivatives: default(),
+            cap_derivatives: default(),
             terrain_field: default(),
             terrain_height: default(),
             flood_field: default(),
@@ -696,6 +712,7 @@ impl WaterMaterialExt {
             swell_derivatives,
             chop_displacement,
             chop_derivatives,
+            cap_derivatives,
             terrain_field,
             terrain_height,
             flood_field,
@@ -739,6 +756,7 @@ impl WaterMaterialExt {
         *swell_derivatives = sea.swell_derivatives.clone();
         *chop_displacement = sea.chop_displacement.clone();
         *chop_derivatives = sea.chop_derivatives.clone();
+        *cap_derivatives = sea.cap_derivatives.clone();
         *terrain_field = sea.terrain_field;
         *terrain_height = sea.terrain_height.clone();
         *flood_field = sea.flood_field;
@@ -822,6 +840,8 @@ impl WaterSurface {
 const EMPTY_SDF: f32 = 1.0e6;
 const WHITECAP_BASE: f32 = 0.2;
 const WHITECAP_ENERGY: f32 = 0.6;
+const CAP_STRENGTH_SHARE: f32 = 0.4;
+const LIVE_FFT_PERIOD: f32 = 1.0;
 
 pub const MENISCUS_BAND_SCALE: f32 = 0.1;
 pub const MIN_MENISCUS_BAND: f32 = 1e-4;
@@ -1050,6 +1070,7 @@ pub(crate) fn setup_water_surface(
             swell_derivatives: placeholder.clone(),
             chop_displacement: placeholder.clone(),
             chop_derivatives: placeholder.clone(),
+            cap_derivatives: placeholder.clone(),
             ..default()
         },
     };
@@ -1066,10 +1087,13 @@ pub(crate) fn setup_water_surface(
     });
     commands.insert_resource(FftWaterTextures {
         ready: false,
+        live: false,
         swell_displacement: placeholder.clone(),
         swell_derivatives: placeholder.clone(),
         chop_displacement: placeholder.clone(),
-        chop_derivatives: placeholder,
+        chop_derivatives: placeholder.clone(),
+        cap_derivatives: placeholder,
+        ..default()
     });
     commands.insert_resource(spawn_fft_bake());
     for ring in 0..CLIPMAP_RINGS {
@@ -1179,6 +1203,7 @@ pub(crate) fn bind_water_placeholders(
             extension.swell_derivatives = holder.swell_stack.clone();
             extension.chop_displacement = holder.swell_stack.clone();
             extension.chop_derivatives = holder.swell_stack.clone();
+            extension.cap_derivatives = holder.swell_stack.clone();
         }
     }
 }
@@ -1231,6 +1256,26 @@ pub(crate) fn sync_water_body_materials(
     }
 }
 
+fn live_fft_params(base: FftWaterParams, cascades: &[FftCascade; 3]) -> FftWaterParams {
+    let (swell, mid, cap) = (cascades[0], cascades[1], cascades[2]);
+    FftWaterParams {
+        swell_tile_size: swell.tile_size,
+        swell_period: LIVE_FFT_PERIOD,
+        swell_fade_start: swell.fade_start,
+        swell_fade_end: swell.fade_end,
+        chop_tile_size: mid.tile_size,
+        chop_period: LIVE_FFT_PERIOD,
+        chop_fade_start: mid.fade_start,
+        chop_fade_end: mid.fade_end,
+        cap_tile_size: cap.tile_size,
+        cap_period: LIVE_FFT_PERIOD,
+        cap_fade_start: cap.fade_start,
+        cap_fade_end: cap.fade_end,
+        frames: 1,
+        ..base
+    }
+}
+
 pub(crate) fn sync_water_params(
     time: Res<Time>,
     sea_state: Res<SeaState>,
@@ -1263,8 +1308,14 @@ pub(crate) fn sync_water_params(
         let mut fft_params = material.extension.fft_params;
         fft_params.swell_strength = swell_strength;
         fft_params.chop_strength = chop_strength;
+        fft_params.cap_strength = chop_strength * CAP_STRENGTH_SHARE;
         fft_params.whitecap_gain =
             WHITECAP_BASE + WHITECAP_ENERGY * sea_state.effective_wave_energy();
+        if let Some(textures) = &fft_textures {
+            if textures.live {
+                fft_params = live_fft_params(fft_params, &textures.cascades);
+            }
+        }
         material.extension.fft_params = fft_params;
         if let Some(textures) = &fft_textures {
             if textures.ready {
@@ -1272,6 +1323,7 @@ pub(crate) fn sync_water_params(
                 material.extension.swell_derivatives = textures.swell_derivatives.clone();
                 material.extension.chop_displacement = textures.chop_displacement.clone();
                 material.extension.chop_derivatives = textures.chop_derivatives.clone();
+                material.extension.cap_derivatives = textures.cap_derivatives.clone();
             }
             material.extension.fft =
                 textures.ready && sea_state.fft_enabled && sea_state.swells_enabled;
@@ -1709,7 +1761,7 @@ mod tests {
 
     #[test]
     fn fft_uniform_matches_the_shader_layout() {
-        assert_eq!(FftWaterParams::min_size().get(), 56);
+        assert_eq!(FftWaterParams::min_size().get(), 80);
         let source = include_str!("../shaders/water/fft_types.wesl");
         for field in [
             "swell_tile_size",
@@ -1722,6 +1774,11 @@ mod tests {
             "chop_strength",
             "chop_fade_start",
             "chop_fade_end",
+            "cap_tile_size",
+            "cap_period",
+            "cap_strength",
+            "cap_fade_start",
+            "cap_fade_end",
             "whitecap_threshold",
             "whitecap_gain",
             "frames",
@@ -1731,7 +1788,7 @@ mod tests {
                 "fft_types.wesl is missing the `{field}` field"
             );
         }
-        for binding in ["@binding(108)", "@binding(109)", "@binding(110)", "@binding(111)", "@binding(112)", "@binding(113)"] {
+        for binding in ["@binding(108)", "@binding(109)", "@binding(110)", "@binding(111)", "@binding(112)", "@binding(113)", "@binding(134)"] {
             assert!(source.contains(binding), "fft_types.wesl is missing {binding}");
         }
     }

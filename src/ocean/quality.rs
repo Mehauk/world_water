@@ -13,6 +13,7 @@ pub struct WaterQualityConfig {
     pub prepass_scale: f32,
     pub viewport_px: u32,
     pub fft_resolution: usize,
+    pub fft_live: bool,
     pub waterfall_particles: bool,
     pub foam_advected: bool,
     pub hex_tiled_lean: bool,
@@ -39,6 +40,7 @@ impl WaterQualityConfig {
                 prepass_scale: 0.5,
                 viewport_px: 1080,
                 fft_resolution: 128,
+                fft_live: false,
                 waterfall_particles: false,
                 foam_advected: false,
                 hex_tiled_lean: false,
@@ -55,6 +57,7 @@ impl WaterQualityConfig {
                 prepass_scale: 0.75,
                 viewport_px: 1080,
                 fft_resolution: 128,
+                fft_live: true,
                 waterfall_particles: true,
                 foam_advected: true,
                 hex_tiled_lean: true,
@@ -71,6 +74,7 @@ impl WaterQualityConfig {
                 prepass_scale: 1.0,
                 viewport_px: 1440,
                 fft_resolution: 256,
+                fft_live: true,
                 waterfall_particles: true,
                 foam_advected: true,
                 hex_tiled_lean: true,
@@ -144,6 +148,8 @@ pub const SURFACE_WAVE_F16_TEXTURES: usize = 3;
 pub const SURFACE_WAVE_R8_TEXTURES: usize = 2;
 pub const FFT_SPECTRUM_BYTES: usize = 12;
 pub const FFT_PINGPONG_BYTES: usize = 48;
+pub const FFT_CASCADES: usize = 3;
+pub const FFT_LIVE_BYTES_PER_TEXEL: usize = 284;
 pub const PREPASS_BYTES_PER_TEXEL: usize = 12;
 pub const VT_PAGE_BYTES: usize = 128 * 128 * 2;
 pub const VT_PAGE_STRIDE_PX: usize = 130;
@@ -160,7 +166,14 @@ pub fn vram_bytes(config: &WaterQualityConfig) -> usize {
     let surface = (config.surface_wave_resolution * config.surface_wave_resolution)
         * (SURFACE_WAVE_F16_TEXTURES * 2 + SURFACE_WAVE_R8_TEXTURES);
     let fft = if config.fft_resolution > 0 {
-        config.fft_resolution * config.fft_resolution * (FFT_SPECTRUM_BYTES + FFT_PINGPONG_BYTES)
+        if config.fft_live {
+            config.fft_resolution
+                * config.fft_resolution
+                * FFT_LIVE_BYTES_PER_TEXEL
+                * FFT_CASCADES
+        } else {
+            config.fft_resolution * config.fft_resolution * (FFT_SPECTRUM_BYTES + FFT_PINGPONG_BYTES)
+        }
     } else {
         0
     };
@@ -204,6 +217,9 @@ mod tests {
             if small.hex_tiled_lean {
                 assert!(big.hex_tiled_lean);
             }
+            if small.fft_live {
+                assert!(big.fft_live);
+            }
             assert!(small.ssr_steps <= big.ssr_steps);
             assert!(small.shaft_steps <= big.shaft_steps);
         }
@@ -216,6 +232,7 @@ mod tests {
         assert!(!mobile.foam_advected);
         assert!(!mobile.hex_tiled_lean);
         assert!(!mobile.volumetric_underwater);
+        assert!(!mobile.fft_live, "mobile keeps the baked FFT frames");
         assert_eq!(mobile.ssr_steps, 0, "mobile falls back to the sky gradient");
         let pc = WaterQualityConfig::tier(WaterQuality::Pc);
         assert!(
@@ -223,6 +240,7 @@ mod tests {
                 && pc.foam_advected
                 && pc.hex_tiled_lean
                 && pc.volumetric_underwater
+                && pc.fft_live
         );
         assert!(pc.ssr_steps >= 24);
     }
@@ -244,7 +262,7 @@ mod tests {
         let console = WaterQualityConfig::tier(WaterQuality::Console);
         let swe = 512 * 512 * 7 * 2;
         let surface = 1024 * 1024 * 8;
-        let fft = 128 * 128 * 60;
+        let fft = 128 * 128 * FFT_LIVE_BYTES_PER_TEXEL * FFT_CASCADES;
         let prepass = (1080.0 * 0.75) as usize;
         let prepass = prepass * prepass * 12;
         let vt = vt_pool_tile_count(2048) * VT_PAGE_BYTES;

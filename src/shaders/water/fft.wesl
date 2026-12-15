@@ -1,5 +1,5 @@
 import package::shaders::water::fft_types::{
-    fft, fft_chop_derivatives, fft_chop_displacement, fft_sampler, fft_swell_derivatives, fft_swell_displacement,
+    fft, fft_cap_derivatives, fft_chop_derivatives, fft_chop_displacement, fft_sampler, fft_swell_derivatives, fft_swell_displacement,
 };
 
 fn fft_frame(time: f32, period: f32, frames: u32) -> vec3<f32> {
@@ -8,21 +8,6 @@ fn fft_frame(time: f32, period: f32, frames: u32) -> vec3<f32> {
     let first = u32(lower) % frames;
     let second = (first + 1u) % frames;
     return vec3<f32>(f32(first), f32(second), u - lower);
-}
-
-fn fft_sample_layer(
-    tex: texture_2d_array<f32>,
-    xz: vec2<f32>,
-    time: f32,
-    tile_size: f32,
-    period: f32,
-    frames: u32,
-) -> vec4<f32> {
-    let uv = xz / tile_size;
-    let f = fft_frame(time, period, frames);
-    let a = textureSampleLevel(tex, fft_sampler, uv, i32(f.x), 0.0);
-    let b = textureSampleLevel(tex, fft_sampler, uv, i32(f.y), 0.0);
-    return mix(a, b, f.z);
 }
 
 const FFT_TILE_TEXELS: f32 = 128.0;
@@ -106,13 +91,13 @@ fn fft_whitecap(jacobian: f32) -> f32 {
 }
 
 fn fft_surface(xz: vec2<f32>, time: f32) -> vec4<f32> {
-    let swell_slope = fft_sample_mip(fft_swell_derivatives, xz, time, fft.swell_tile_size, fft.swell_period, fft.frames);
-    let chop_slope = fft_sample_mip(fft_chop_derivatives, xz, time, fft.chop_tile_size, fft.chop_period, fft.frames);
-    let swell_disp = fft_sample_layer(fft_swell_displacement, xz, time, fft.swell_tile_size, fft.swell_period, fft.frames);
-    let chop_disp = fft_sample_layer(fft_chop_displacement, xz, time, fft.chop_tile_size, fft.chop_period, fft.frames);
-    let slope = swell_slope.xy * fft.swell_strength + chop_slope.xy * fft.chop_strength;
-    let swell_j = 1.0 - (1.0 - swell_disp.w) * fft.swell_strength * fft.swell_strength;
-    let chop_j = 1.0 - (1.0 - chop_disp.w) * fft.chop_strength * fft.chop_strength;
-    let whitecap = max(fft_whitecap(swell_j), fft_whitecap(chop_j));
+    let swell = fft_sample_mip(fft_swell_derivatives, xz, time, fft.swell_tile_size, fft.swell_period, fft.frames);
+    let chop = fft_sample_mip(fft_chop_derivatives, xz, time, fft.chop_tile_size, fft.chop_period, fft.frames);
+    let cap = fft_sample_mip(fft_cap_derivatives, xz, time, fft.cap_tile_size, fft.cap_period, fft.frames);
+    let slope = swell.xy * fft.swell_strength + chop.xy * fft.chop_strength + cap.xy * fft.cap_strength;
+    let swell_j = 1.0 - swell.z * fft.swell_strength * fft.swell_strength;
+    let chop_j = 1.0 - chop.z * fft.chop_strength * fft.chop_strength;
+    let cap_j = 1.0 - cap.z * fft.cap_strength * fft.cap_strength;
+    let whitecap = max(fft_whitecap(swell_j), max(fft_whitecap(chop_j), fft_whitecap(cap_j)));
     return vec4<f32>(slope, whitecap, clamp(fft.chop_strength, 0.15, 1.2));
 }
