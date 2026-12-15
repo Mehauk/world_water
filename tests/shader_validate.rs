@@ -65,6 +65,7 @@ fn every_self_contained_library_validates_as_wgsl() {
         "water/coast",
         "water/foam",
         "water/foam_grid",
+        "water/swe_grid",
         "water/caustics",
     ] {
         assert!(
@@ -194,6 +195,40 @@ fn the_wet_sand_shader_validates_as_wgsl() {
         wgsl.contains("flood_depth_at"),
         "standing flood must soak the sand"
     );
+    assert!(
+        wgsl.contains("swe_foam_at"),
+        "plunge-pool foam must froth the wet sand"
+    );
+}
+
+#[test]
+fn the_spray_billboard_validates_as_wgsl() {
+    let (resolver, _) = shader_tree();
+    let source = include_str!("../src/shaders/water/swe_spray.wesl");
+    resolver
+        .validate("world_water", "shaders/water/swe_spray", source)
+        .unwrap_or_else(|error| panic!("swe_spray.wesl failed WGSL validation:\n{error}"));
+    let wgsl = transpile_with_defs(
+        &resolver,
+        "world_water",
+        "shaders/water/swe_spray",
+        &[],
+        true,
+    )
+    .expect("the spray billboard shader transpiles");
+    assert!(
+        wgsl.contains("position_world_to_clip"),
+        "the puffs must be projected through the view"
+    );
+    assert!(
+        wgsl.contains("world_from_view"),
+        "the puff basis must come from the camera"
+    );
+    assert!(
+        wgsl.contains("swe_pos"),
+        "the billboards must be the SWE particles"
+    );
+    assert!(wgsl.contains("discard"), "the puffs must be round");
 }
 
 #[test]

@@ -19,6 +19,8 @@ const SWE_FIXED_SCALE: f32 = 65536.0;
 const SWE_ARG_ALIVE: u32 = 0u;
 const SWE_ARG_KEPT: u32 = 1u;
 const SWE_ARG_DISPATCH: u32 = 2u;
+const SWE_ARG_DRAW: u32 = 5u;
+const SWE_SPRAY_INDICES: u32 = 6u;
 
 @group(0) @binding(0)
 var<uniform> sim: SweParticleSim;
@@ -286,4 +288,9 @@ fn swe_particles_indirect(@builtin(global_invocation_id) gid: vec3<u32>) {
     atomicStore(&swe_args[SWE_ARG_DISPATCH], (alive + 63u) / 64u);
     atomicStore(&swe_args[SWE_ARG_DISPATCH + 1u], 1u);
     atomicStore(&swe_args[SWE_ARG_DISPATCH + 2u], 1u);
+    atomicStore(&swe_args[SWE_ARG_DRAW], SWE_SPRAY_INDICES);
+    atomicStore(&swe_args[SWE_ARG_DRAW + 1u], alive);
+    atomicStore(&swe_args[SWE_ARG_DRAW + 2u], 0u);
+    atomicStore(&swe_args[SWE_ARG_DRAW + 3u], 0u);
+    atomicStore(&swe_args[SWE_ARG_DRAW + 4u], 0u);
 }

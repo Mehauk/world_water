@@ -42,6 +42,7 @@ pub mod mesh;
 pub mod prepass;
 pub mod surface_prepass;
 pub mod surface_wave;
+pub mod swe;
 
 pub const MAX_RIPPLES: usize = 32;
 pub const MAX_SWELLS: usize = 4;
@@ -588,6 +589,12 @@ pub struct WaterMaterialExt {
     pub foam_advected: Handle<Image>,
     #[uniform(124)]
     pub foam_advected_field: surface_wave::SurfaceWaveUniform,
+    #[texture(125, sample_type = "float", filterable = false)]
+    pub swe_depth: Handle<Image>,
+    #[texture(126, sample_type = "float", filterable = false)]
+    pub swe_foam: Handle<Image>,
+    #[uniform(127)]
+    pub swe_field: swe::SweFieldUniform,
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
@@ -628,6 +635,9 @@ impl Default for WaterMaterialExt {
             surface_wave_field: default(),
             foam_advected: default(),
             foam_advected_field: default(),
+            swe_depth: default(),
+            swe_foam: default(),
+            swe_field: default(),
             foam: true,
             optics: true,
             ripples: true,

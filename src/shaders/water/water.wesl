@@ -21,6 +21,7 @@ import package::shaders::water::foam::{
 import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
+import package::shaders::water::swe_grid::swe_foam_at;
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
 import package::shaders::water::types::{WaterContext, water};
 import package::shaders::water::wake::wake_effects;
@@ -203,6 +204,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             ctx.edge = max(ctx.edge, ctx.fft_foam);
         }
         ctx.edge = max(ctx.edge, wake.w);
+        ctx.edge = max(ctx.edge, swe_foam_at(ctx.p.xz));
         @if(WATER_DETAIL) {
             ctx.edge = max(ctx.edge, detail_foam(ctx.detail));
         }

@@ -2,6 +2,7 @@ import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing};
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
+import package::shaders::water::swe_grid::swe_foam_at;
 import package::shaders::water::terrain::terrain_height_at;
 
 struct TerrainWet {
@@ -19,6 +20,9 @@ const WET_REFLECTANCE: f32 = 0.65;
 const SAND_HEIGHT: f32 = 3.0;
 const SAND_BAND: f32 = 2.5;
 const SAND_ALBEDO: vec3<f32> = vec3<f32>(0.76, 0.68, 0.50);
+const FOAM_ALBEDO: vec3<f32> = vec3<f32>(0.93, 0.96, 0.97);
+const FOAM_GAIN: f32 = 0.55;
+const FOAM_MAX: f32 = 0.72;
 
 fn terrain_wetness(ground: f32, depth: f32, water_height: f32, wetness_height: f32) -> f32 {
     let level = max(water_height, wetness_height);
@@ -38,13 +42,19 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         wet.wetness_height,
     );
     let sand = 1.0 - smoothstep(SAND_HEIGHT, SAND_HEIGHT + SAND_BAND, ground);
+    let froth = 1.0 - exp(-swe_foam_at(pbr_input.world_position.xz) * FOAM_GAIN);
+    let foam = froth * FOAM_MAX * wetness;
+    let soaked = mix(pbr_input.material.base_color.rgb, SAND_ALBEDO, sand)
+        * mix(vec3<f32>(1.0), vec3<f32>(WET_DARKEN), wetness);
     pbr_input.material.base_color = vec4<f32>(
-        mix(pbr_input.material.base_color.rgb, SAND_ALBEDO, sand)
-            * mix(vec3<f32>(1.0), vec3<f32>(WET_DARKEN), wetness),
+        mix(soaked, FOAM_ALBEDO, foam),
         pbr_input.material.base_color.a,
     );
-    pbr_input.material.perceptual_roughness =
-        mix(pbr_input.material.perceptual_roughness, WET_ROUGHNESS, wetness);
+    pbr_input.material.perceptual_roughness = mix(
+        mix(pbr_input.material.perceptual_roughness, WET_ROUGHNESS, wetness),
+        1.0,
+        foam,
+    );
     pbr_input.material.reflectance =
         mix(pbr_input.material.reflectance, vec3<f32>(WET_REFLECTANCE), wetness);
     out.color = apply_pbr_lighting(pbr_input);

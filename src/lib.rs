@@ -46,6 +46,10 @@ pub use render::surface_prepass::{WaterPrepassMirror, WaterPrepassView, WaterSur
 pub use render::surface_wave::{
     SurfaceWaveGrid, SurfaceWaveGpuPlugin, SurfaceWaveSimUniform, SurfaceWaveUniform,
 };
+pub use render::swe::{
+    SWE_SPRAY_SHADER, SweField, SweFieldUniform, SweFoamUniform, SweGpuPlugin, SweParticleUniform,
+    SweSimUniform, SweSprayUniform, SweSprayView, SweSpring,
+};
 pub use render::{
     COAST_LAP_DEPTH, COAST_SHORE_ZONE, COAST_SLOPE_CEILING, COAST_SLOPE_FLOOR, COAST_WOBBLE, FftWaterParams,
     KELVIN_SLOPE, MAX_RIPPLES, MAX_SWELLS, MAX_WAKES, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD,
@@ -77,6 +81,7 @@ impl Plugin for WaterKitPlugin {
             .add_plugins(render::surface_prepass::WaterSurfacePrepassPlugin)
             .add_plugins(render::surface_wave::SurfaceWaveGpuPlugin)
             .add_plugins(render::foam_trail::FoamTrailGpuPlugin)
+            .add_plugins(render::swe::SweGpuPlugin)
             .add_systems(Update, sync_dynamic_params_for::<WaterMaterial>);
     }
 }
