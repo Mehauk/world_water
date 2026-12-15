@@ -178,9 +178,14 @@ impl WakeTrail {
         }
     }
 
-    fn copy_into(&self, first: usize, set: &mut WakeSet) -> usize {
+    fn copy_into(&self, first: usize, now: f32, lifetime: f32, set: &mut WakeSet) -> usize {
         let room = (MAX_WAKE_NODES - first).min(MAX_WAKE_NODES_PER_HEAD);
-        let count = self.nodes.len().min(room);
+        let live = self
+            .nodes
+            .iter()
+            .take_while(|node| now - node.birth < lifetime)
+            .count();
+        let count = live.min(room);
         if count < 2 {
             return 0;
         }
@@ -257,8 +262,9 @@ fn pack_wakes(
     mut field: ResMut<WakeField>,
     movers: Query<(&WakeRig, &WakeTrail)>,
 ) {
+    let now = time.elapsed_secs();
     let mut set = WakeSet {
-        time: time.elapsed_secs(),
+        time: now,
         ..default()
     };
     let mut ranked: Vec<(&WakeRig, &WakeTrail)> = Vec::new();
@@ -278,7 +284,7 @@ fn pack_wakes(
     let mut first = 0usize;
     let mut movers_packed = 0usize;
     for (rig, trail) in ranked.into_iter().take(MAX_WAKES) {
-        let count = trail.copy_into(first, &mut set);
+        let count = trail.copy_into(first, now, rig.lifetime, &mut set);
         if count == 0 {
             continue;
         }
@@ -664,6 +670,64 @@ mod tests {
                 node.position
             );
         }
+    }
+
+    #[test]
+    fn the_packed_head_drops_the_nodes_that_have_faded() {
+        let fading = WakeRig {
+            spacing: 1.0,
+            lifetime: 3.0,
+            ..rig()
+        };
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<WakeField>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f32(0.25),
+            ))
+            .add_systems(Update, (advance_trails, pack_wakes).chain());
+        app.world_mut().spawn((
+            fading,
+            WakeMotion {
+                heading: Vec2::Y,
+                speed: 6.0,
+                ..default()
+            },
+            WakeTrail::default(),
+        ));
+        for step in 1..=20 {
+            sail(&mut app, 0.0, step as f32 * 1.5);
+        }
+
+        let nodes = trail_of(&mut app);
+        let set = set_of(&app);
+        let head = set.heads[0];
+        let live = nodes
+            .iter()
+            .filter(|node| set.time - node.birth < fading.lifetime)
+            .count();
+        assert!(
+            nodes.len() > live,
+            "the mover keeps sailing, so the history outlives its own wake: {} nodes, {} live",
+            nodes.len(),
+            live
+        );
+        assert_eq!(
+            head.count as usize, live,
+            "only the trail that can still show is packed"
+        );
+        for offset in 0..head.count as usize {
+            assert_eq!(
+                set.nodes[head.first as usize + offset].position,
+                nodes[offset].position,
+                "the packed nodes are the newest ones"
+            );
+        }
+        assert!(
+            head.reach
+                < nodes[nodes.len() - 1].arc + fading.length + fading.beam + WAKE_MARGIN,
+            "the reach bounds the live trail, not the faded one behind it"
+        );
     }
 
     #[test]

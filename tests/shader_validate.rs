@@ -118,6 +118,10 @@ fn the_composed_water_fragment_shader_validates_as_wgsl() {
             wgsl.contains("foam_web"),
             "WATER_FOAM must keep the foam pattern"
         );
+        assert!(
+            wgsl.contains("wake_far_field"),
+            "the analytic wake must cross-fade with the near-field wave grid"
+        );
         assert_eq!(
             wgsl.contains("fft_surface"),
             fft,

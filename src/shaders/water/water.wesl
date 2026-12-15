@@ -9,7 +9,7 @@ import bevy_shader_kit::shaders::math::falloff::view_distance_fade;
 import bevy_shader_kit::shaders::math::normal::tilt_normal;
 import package::shaders::water::body::body_hull_distance;
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
-import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_wave};
+import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_vert_damp, coast_wave};
 import package::shaders::water::detail::{detail, detail_foam, detail_slope};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
@@ -68,12 +68,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var edge_fade: f32 = flood_fade(flood);
     var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0);
     var coast_feather: f32 = coast.feather_depth;
+    var wake_damp: f32 = 1.0;
     @if(WATER_COAST) {
         let coast_ground = terrain_height_at(ctx.p.xz);
+        let coast_depth = max(max(water.water_height - coast_ground, 0.0), flood);
         geo_depth = max(ctx.p.y - coast_ground, 0.0);
+        wake_damp = coast_vert_damp(coast_depth);
         if (open_coast) {
             edge_fade = 1.0;
-            coast_lap = coast_wave(ctx.p.xz, water.time, max(max(water.water_height - coast_ground, 0.0), flood));
+            coast_lap = coast_wave(ctx.p.xz, water.time, coast_depth);
             coast_feather = coast.feather_depth * clamp(length(terrain_gradient_at(ctx.p.xz)), WATER_COAST_SLOPE_FLOOR, WATER_COAST_SLOPE_CEILING);
         }
     }
@@ -101,7 +104,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     ctx.slope = ctx.slope + wave_grid_slope(ctx.p.xz);
     let wake = wake_effects(ctx.p.xz, water.time);
-    ctx.slope = ctx.slope + wake.yz;
+    ctx.slope = ctx.slope + wake.yz * wake_damp;
     @if(WATER_COAST) {
         ctx.slope = ctx.slope + coast_lap.slope;
     }

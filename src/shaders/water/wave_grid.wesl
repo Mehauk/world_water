@@ -40,6 +40,10 @@ fn wave_grid_uv(world_xz: vec2<f32>) -> vec2<f32> {
     return (world_xz - wave_grid.bounds_min) / (wave_grid.texel * wave_grid.size);
 }
 
+fn wave_grid_center() -> vec2<f32> {
+    return wave_grid.bounds_min + vec2<f32>(wave_grid.texel * wave_grid.size * 0.5);
+}
+
 fn wave_grid_fade(world_xz: vec2<f32>) -> f32 {
     let uv = wave_grid_uv(world_xz);
     let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * wave_grid.size;

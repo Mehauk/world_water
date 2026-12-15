@@ -1,5 +1,6 @@
 import bevy_shader_kit::shaders::noise::cellular2d::cellular_seams_2d;
 import bevy_shader_kit::shaders::noise::fbm2d::scrolling_fbm_2d;
+import package::shaders::water::wave_grid::{wave_grid_center, wave_grid_live};
 
 struct WakeNode {
     position: vec2<f32>,
@@ -96,6 +97,8 @@ const SURGE_FOAM: f32 = 0.8;
 const SURGE_WIDTH: f32 = 0.4;
 const SURGE_SPREAD: f32 = 0.3;
 const WAKE_JOIN_BLEND: f32 = 2.0;
+const WAKE_FAR_NEAR: f32 = 36.0;
+const WAKE_FAR_EDGE: f32 = 48.0;
 
 fn wake_perp(dir: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(-dir.y, dir.x);
@@ -313,7 +316,18 @@ fn wake_surge_effects(surge: WakeSurge, p: vec2<f32>, time: f32) -> vec4<f32> {
     return vec4<f32>(arc.x * lift, slope.x, slope.y, min(foam, 1.0));
 }
 
+fn wake_far_field(world_xz: vec2<f32>) -> f32 {
+    if (!wave_grid_live()) {
+        return 1.0;
+    }
+    return smoothstep(WAKE_FAR_NEAR, WAKE_FAR_EDGE, distance(world_xz, wave_grid_center()));
+}
+
 fn wake_effects(p: vec2<f32>, time: f32) -> vec4<f32> {
+    let far = wake_far_field(p);
+    if (far <= 0.0) {
+        return vec4<f32>(0.0);
+    }
     var total = vec4<f32>(0.0);
     for (var head: u32 = 0u; head < WAKE_HEADS; head = head + 1u) {
         total = total + wake_head_effects(wakes.heads[head], p, time);
@@ -324,5 +338,5 @@ fn wake_effects(p: vec2<f32>, time: f32) -> vec4<f32> {
         }
         total = total + wake_surge_effects(wakes.surges[index], p, time);
     }
-    return total;
+    return total * far;
 }
