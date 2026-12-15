@@ -165,6 +165,31 @@ fn the_water_vertex_shader_validates_as_wgsl() {
 }
 
 #[test]
+fn the_wet_sand_shader_validates_as_wgsl() {
+    let (resolver, _) = shader_tree();
+    let source = include_str!("../src/shaders/terrain/wet_sand.wesl");
+    resolver
+        .validate("world_water", "shaders/terrain/wet_sand", source)
+        .unwrap_or_else(|error| panic!("wet_sand.wesl failed WGSL validation:\n{error}"));
+    let wgsl = transpile_with_defs(
+        &resolver,
+        "world_water",
+        "shaders/terrain/wet_sand",
+        &[],
+        true,
+    )
+    .expect("the wet sand shader transpiles");
+    assert!(
+        wgsl.contains("terrain_height_at"),
+        "the wet band must follow the same ground the water shades against"
+    );
+    assert!(
+        wgsl.contains("flood_depth_at"),
+        "standing flood must soak the sand"
+    );
+}
+
+#[test]
 fn the_underwater_post_process_shader_validates_as_wgsl() {
     let (resolver, _) = shader_tree();
     let source = include_str!("../src/shaders/post_process/underwater.wesl");
