@@ -1,16 +1,25 @@
 use std::f32::consts::TAU;
 
+use bevy::mesh::VertexAttributeValues;
+use bevy::pbr::StandardMaterial;
 use bevy::prelude::*;
 use bevy_splines::{SampledSpline, SplineSpec};
+use bevy_shader_kit::{GpuBakeSdfRequest, SdfBakeQueue, SdfVolume, uninit_sdf_image};
 
 use crate::SeaState;
 use crate::buoyancy::{
     BuoyancyProbe, BuoyancySystems, BuoyancyWaterSamples, Buoyant, HullRide,
 };
+use crate::simulation::foam::WaterFoamBody;
 
 pub const MODEL_SCALE: f32 = 0.35;
 pub const HULL_LENGTH: f32 = 14.0;
 pub const HULL_BEAM: f32 = 3.4;
+pub const HULL_FOAM_TEXEL: f32 = 0.2;
+
+const HULL_FOAM_MARGIN: f32 = 0.5;
+const HULL_FOAM_BAND: Vec2 = Vec2::new(-1.8, 2.6);
+const MAX_HULL_FOAM_TEXELS: usize = 768 * 1024;
 
 const CIRCUIT_HALF: f32 = 180.0;
 const CIRCUIT_WEST_HALF: f32 = 230.0;
@@ -41,7 +50,7 @@ impl Plugin for BoatPlugin {
                     moor_the_fleet.before(BuoyancySystems::Sample),
                 ),
             )
-            .add_systems(Update, fit_ship_models);
+            .add_systems(Update, (fit_ship_models, bake_hull_foam).chain());
     }
 }
 
@@ -171,6 +180,153 @@ fn fit_ship_models(
     }
 }
 
+fn bake_hull_foam(
+    mut commands: Commands,
+    hulls: Query<(Entity, &GlobalTransform), (With<Boat>, Without<WaterFoamBody>)>,
+    children: Query<&Children>,
+    transforms: Query<&GlobalTransform>,
+    meshed: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
+    meshes: Res<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut bake_queue: ResMut<SdfBakeQueue>,
+) {
+    for (hull, boat_global) in &hulls {
+        let Some(geometry) = hull_waterline_geometry(
+            hull,
+            boat_global,
+            &children,
+            &transforms,
+            &meshed,
+            &meshes,
+        ) else {
+            continue;
+        };
+        let span = geometry.max - geometry.min;
+        let resolution = hull_foam_resolution(span);
+        let border = Vec3::splat(HULL_FOAM_MARGIN);
+        let volume = SdfVolume::from_bounds(
+            geometry.min - border,
+            geometry.max + border,
+            resolution.as_vec3(),
+        );
+        let image = images.add(uninit_sdf_image(resolution));
+        bake_queue.push(GpuBakeSdfRequest {
+            image: image.clone(),
+            volume,
+            vertices: geometry.vertices,
+            indices: geometry.indices,
+        });
+        commands.entity(hull).insert(WaterFoamBody {
+            volume,
+            sdf: image,
+            ready: true,
+        });
+    }
+}
+
+#[derive(Default)]
+struct HullGeometry {
+    vertices: Vec<Vec3>,
+    indices: Vec<u32>,
+    min: Vec3,
+    max: Vec3,
+}
+
+fn triangle_touches_waterline(points: &[Vec3], triangle: &[u32]) -> bool {
+    triangle.iter().any(|index| {
+        let y = points[*index as usize].y;
+        HULL_FOAM_BAND.x <= y && y <= HULL_FOAM_BAND.y
+    })
+}
+
+impl HullGeometry {
+    fn push_part(&mut self, mesh: &Mesh, to_hull: Mat4) {
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            return;
+        };
+        let Some(triangles) = mesh.indices() else {
+            return;
+        };
+        let points: Vec<Vec3> = positions
+            .iter()
+            .map(|p| to_hull.transform_point3(Vec3::from(*p)))
+            .collect();
+        let mut kept: Vec<u32> = Vec::new();
+        for triangle in triangles.iter().map(|i| i as u32).collect::<Vec<u32>>().chunks(3) {
+            if triangle.len() == 3 && triangle_touches_waterline(&points, triangle) {
+                kept.extend_from_slice(triangle);
+            }
+        }
+        if kept.is_empty() {
+            return;
+        }
+        let base = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(&points);
+        self.indices.extend(kept.iter().map(|index| index + base));
+        for index in &kept {
+            let point = points[*index as usize];
+            self.min = self.min.min(point);
+            self.max = self.max.max(point);
+        }
+    }
+}
+
+fn hull_waterline_geometry(
+    hull: Entity,
+    boat_global: &GlobalTransform,
+    children: &Query<&Children>,
+    transforms: &Query<&GlobalTransform>,
+    meshed: &Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
+    meshes: &Assets<Mesh>,
+) -> Option<HullGeometry> {
+    let hull_from_world = boat_global.to_matrix().inverse();
+    let mut geometry = HullGeometry {
+        min: Vec3::splat(f32::MAX),
+        max: Vec3::splat(f32::MIN),
+        ..default()
+    };
+    let mut stack = vec![hull];
+    while let Some(current) = stack.pop() {
+        let Ok(kids) = children.get(current) else {
+            continue;
+        };
+        for kid in kids.iter() {
+            if let Ok((mesh3d, _)) = meshed.get(kid) {
+                if let (Some(mesh), Ok(local)) = (meshes.get(mesh3d), transforms.get(kid)) {
+                    geometry.push_part(mesh, hull_from_world * local.to_matrix());
+                }
+            }
+            stack.push(kid);
+        }
+    }
+    if geometry.indices.is_empty() {
+        return None;
+    }
+    Some(geometry)
+}
+
+fn hull_foam_resolution(span: Vec3) -> UVec3 {
+    let raw = Vec3::new(
+        (span.x / HULL_FOAM_TEXEL).ceil(),
+        (span.y / HULL_FOAM_TEXEL).ceil(),
+        (span.z / HULL_FOAM_TEXEL).ceil(),
+    )
+    .max(Vec3::splat(2.0));
+    let total = raw.x as usize * raw.y as usize * raw.z as usize;
+    let shrink = if total <= MAX_HULL_FOAM_TEXELS {
+        1.0
+    } else {
+        (MAX_HULL_FOAM_TEXELS as f32 / total as f32).powf(1.0 / 3.0)
+    };
+    UVec3::new(
+        ((raw.x * shrink) as u32).max(2),
+        ((raw.y * shrink) as u32).max(2),
+        ((raw.z * shrink) as u32).max(2),
+    )
+}
+
 fn sail_fleet(
     time: Res<Time>,
     fleet: Res<BoatFleet>,
@@ -207,6 +363,49 @@ mod tests {
 
     fn route() -> PatrolRoute {
         PatrolRoute::circuit()
+    }
+
+    fn box_mesh(size: Vec3) -> Mesh {
+        Cuboid::new(size.x, size.y, size.z).mesh().into()
+    }
+
+    fn empty_geometry() -> HullGeometry {
+        HullGeometry {
+            min: Vec3::splat(f32::MAX),
+            max: Vec3::splat(f32::MIN),
+            ..default()
+        }
+    }
+
+    #[test]
+    fn only_the_waterline_band_is_baked() {
+        let mut geometry = empty_geometry();
+        geometry.push_part(
+            &box_mesh(Vec3::new(3.0, 1.0, 1.0)),
+            Mat4::from_translation(Vec3::Y * 9.0),
+        );
+        assert!(
+            geometry.indices.is_empty(),
+            "rigging above the freeboard never enters the hull field"
+        );
+
+        geometry.push_part(
+            &box_mesh(Vec3::new(3.0, 1.0, 1.0)),
+            Mat4::from_translation(Vec3::Y * -0.4),
+        );
+        assert_eq!(geometry.indices.len(), 36);
+        assert!((geometry.min.y + 0.9).abs() < 1e-5);
+        assert!((geometry.max.y - 0.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_hull_field_stays_within_the_texel_budget() {
+        let huge = hull_foam_resolution(Vec3::splat(400.0));
+        assert!(
+            huge.x as usize * huge.y as usize * huge.z as usize <= MAX_HULL_FOAM_TEXELS,
+            "{huge:?} exceeds the bake budget"
+        );
+        assert_eq!(hull_foam_resolution(Vec3::new(14.0, 4.4, 3.4)), UVec3::new(70, 22, 17));
     }
 
     #[test]

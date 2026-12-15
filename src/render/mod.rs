@@ -48,6 +48,7 @@ pub const MAX_WAKE_NODES: usize = MAX_WAKES * MAX_WAKE_NODES_PER_HEAD;
 pub const MAX_WAKES: usize = 4;
 pub const MAX_WAKE_NODES_PER_HEAD: usize = 48;
 pub const MAX_WAKE_SURGES: usize = 12;
+pub const MAX_FOAM_BODIES: usize = 4;
 pub const KELVIN_SLOPE: f32 = 0.354_1;
 pub const SHOAL_DEPTH: f32 = 4.0;
 pub const COAST_SHORE_ZONE: f32 = 6.0;
@@ -544,7 +545,7 @@ pub struct WaterMaterialExt {
     #[uniform(102)]
     pub swells: SwellSet,
     #[uniform(103)]
-    pub body_volume: SdfVolume,
+    pub body_volumes: [SdfVolume; MAX_FOAM_BODIES],
     #[texture(104, dimension = "3d", sample_type = "float", filterable = false)]
     pub body_sdf: Handle<Image>,
     #[uniform(105)]
@@ -601,7 +602,7 @@ impl Default for WaterMaterialExt {
             params: default(),
             waves: default(),
             swells: default(),
-            body_volume: default(),
+            body_volumes: [SdfVolume::default(); MAX_FOAM_BODIES],
             body_sdf: default(),
             detail_settings: default(),
             dye_settings: default(),
@@ -911,11 +912,6 @@ pub(crate) fn setup_water_surface(
             detail_settings: sea_state.detail,
             dye_settings: sea_state.dye,
             caustics_settings: sea_state.caustics,
-            body_volume: SdfVolume::from_bounds(
-                Vec3::splat(-0.5),
-                Vec3::splat(0.5),
-                Vec3::splat(2.0),
-            ),
             body_sdf: empty_sdf_image(&mut images),
             terrain_height: placeholder_terrain_image(&mut images),
             flood_depth: scalar_placeholder_image(&mut images, 1.0),

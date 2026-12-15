@@ -7,8 +7,7 @@ import bevy_pbr::render::view_transformations::{depth_ndc_to_view_z, frag_coord_
 import bevy_pbr::prepass::utils::prepass_depth;
 import bevy_shader_kit::shaders::math::falloff::view_distance_fade;
 import bevy_shader_kit::shaders::math::normal::tilt_normal;
-import bevy_shader_kit::shaders::sdf::volume::volume_sample_world;
-import package::shaders::water::body::{body_sdf, body_volume};
+import package::shaders::water::body::body_hull_distance;
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
 import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_wave};
 import package::shaders::water::detail::{detail, detail_foam, detail_slope};
@@ -145,7 +144,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     var body_distance: f32 = 1.0e6;
     @if(WATER_BODY_FOAM) {
-        body_distance = volume_sample_world(body_volume, body_sdf, ctx.p);
+        body_distance = body_hull_distance(ctx.p);
     }
     var tir: f32 = 0.0;
     var cone_rim: f32 = 0.0;

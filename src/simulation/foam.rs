@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use bevy_shader_kit::SdfVolume;
 
 use crate::ocean::SeaViewer;
-use crate::render::{WaterMaterial, WaterSurface};
+use crate::render::{MAX_FOAM_BODIES, WaterMaterial, WaterSurface};
 
 #[derive(Component)]
 pub struct WaterFoamBody {
@@ -20,29 +20,42 @@ pub fn sync_body_foam(
     let Some(surface) = surface else {
         return;
     };
-    let Some((global, body)) =
-        bodies
-            .iter()
-            .filter(|(_, body)| body.ready)
-            .min_by(|(left, _), (right, _)| {
-                left.translation()
-                    .distance_squared(viewer.position)
-                    .total_cmp(&right.translation().distance_squared(viewer.position))
-            })
-    else {
+    let mut ready: Vec<(f32, Mat4, &WaterFoamBody)> = bodies
+        .iter()
+        .filter(|(_, body)| body.ready)
+        .map(|(global, body)| {
+        (
+            global.translation().distance_squared(viewer.position),
+            global.to_matrix().inverse(),
+            body,
+        )
+        })
+        .collect();
+    if ready.is_empty() {
         return;
-    };
+    }
+    ready.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let field = ready[0].2.sdf.clone();
+    let mut volumes = [SdfVolume::default(); MAX_FOAM_BODIES];
+    for (slot, (_, field_from_world, body)) in ready
+        .iter()
+        .filter(|candidate| candidate.2.sdf == field)
+        .take(MAX_FOAM_BODIES)
+        .enumerate()
+    {
+        volumes[slot] = SdfVolume {
+            field_from_world: *field_from_world,
+            ..body.volume
+        };
+    }
     for handle in surface.all() {
         let Some(mut material) = materials.get_mut(handle) else {
             continue;
         };
         let extension = &mut material.extension;
-        extension.body_volume = SdfVolume {
-            field_from_world: global.to_matrix().inverse(),
-            ..body.volume
-        };
-        if extension.body_sdf != body.sdf {
-            extension.body_sdf = body.sdf.clone();
+        extension.body_volumes = volumes;
+        if extension.body_sdf != field {
+            extension.body_sdf = field.clone();
             extension.body_foam = true;
         }
     }
@@ -125,6 +138,57 @@ mod tests {
         assert!(
             !material.extension.body_foam,
             "sync_body_foam must not re-enable body foam while the sdf is unchanged"
+        );
+    }
+
+    #[test]
+    fn the_four_nearest_hulls_share_one_field() {
+        let (mut app, handle) = app_with_viewer(Vec3::ZERO);
+        let shared = bake(&mut app);
+        let other = bake(&mut app);
+        let hull = SdfVolume {
+            resolution: Vec3::splat(8.0),
+            ..default()
+        };
+        for distance in [1.0, 3.0, 4.0, 5.0, 6.0] {
+            app.world_mut().spawn((
+                GlobalTransform::from_translation(Vec3::X * distance),
+                WaterFoamBody {
+                    volume: hull,
+                    sdf: shared.clone(),
+                    ready: true,
+                },
+            ));
+        }
+        app.world_mut().spawn((
+            GlobalTransform::from_translation(Vec3::X * 2.5),
+            WaterFoamBody {
+                volume: hull,
+                sdf: other,
+                ready: true,
+            },
+        ));
+        app.update();
+
+        let material = app
+            .world()
+            .resource::<Assets<WaterMaterial>>()
+            .get(&handle)
+            .unwrap();
+        let volumes = material.extension.body_volumes;
+        assert_eq!(material.extension.body_sdf, shared);
+        let slots: Vec<f32> = volumes
+            .iter()
+            .map(|volume| volume.field_from_world.w_axis.x)
+            .collect();
+        assert_eq!(
+            slots,
+            vec![-1.0, -3.0, -4.0, -5.0],
+            "a hull baked into another field cannot join the array"
+        );
+        assert!(
+            volumes.iter().all(|volume| volume.resolution.x > 0.0),
+            "every slot carries a real volume"
         );
     }
 
