@@ -653,6 +653,89 @@ impl Default for WaterMaterialExt {
     }
 }
 
+impl WaterMaterialExt {
+    pub fn share_sea_state_from(&mut self, sea: &Self) {
+        let Self {
+            params,
+            waves,
+            swells,
+            detail_settings,
+            dye_settings,
+            caustics_settings,
+            fft_params,
+            swell_displacement,
+            swell_derivatives,
+            chop_displacement,
+            chop_derivatives,
+            terrain_field,
+            terrain_height,
+            flood_field,
+            flood_depth,
+            wakes,
+            coast_settings,
+            surface_wave,
+            surface_wave_field,
+            foam_advected,
+            foam_advected_field,
+            swe_depth,
+            swe_foam,
+            swe_field,
+            foam,
+            optics,
+            ripples,
+            body_foam,
+            detail,
+            dye,
+            caustics,
+            refract,
+            fft,
+            coast,
+            ..
+        } = self;
+        *params = WaterParams {
+            water_height: params.water_height,
+            swell_edge_length: params.swell_edge_length,
+            ocean_body: params.ocean_body,
+            reflection_sphere: params.reflection_sphere,
+            reflection_sphere_on: params.reflection_sphere_on,
+            ..sea.params
+        };
+        *waves = sea.waves;
+        *swells = sea.swells;
+        *detail_settings = sea.detail_settings;
+        *dye_settings = sea.dye_settings;
+        *caustics_settings = sea.caustics_settings;
+        *fft_params = sea.fft_params;
+        *swell_displacement = sea.swell_displacement.clone();
+        *swell_derivatives = sea.swell_derivatives.clone();
+        *chop_displacement = sea.chop_displacement.clone();
+        *chop_derivatives = sea.chop_derivatives.clone();
+        *terrain_field = sea.terrain_field;
+        *terrain_height = sea.terrain_height.clone();
+        *flood_field = sea.flood_field;
+        *flood_depth = sea.flood_depth.clone();
+        *wakes = sea.wakes;
+        *coast_settings = sea.coast_settings;
+        *surface_wave = sea.surface_wave.clone();
+        *surface_wave_field = sea.surface_wave_field;
+        *foam_advected = sea.foam_advected.clone();
+        *foam_advected_field = sea.foam_advected_field;
+        *swe_depth = sea.swe_depth.clone();
+        *swe_foam = sea.swe_foam.clone();
+        *swe_field = sea.swe_field;
+        *foam = sea.foam;
+        *optics = sea.optics;
+        *ripples = sea.ripples;
+        *body_foam = sea.body_foam;
+        *detail = sea.detail;
+        *dye = sea.dye;
+        *caustics = sea.caustics;
+        *refract = sea.refract;
+        *fft = sea.fft;
+        *coast = sea.coast;
+    }
+}
+
 impl MaterialExtension for WaterMaterialExt {
     fn vertex_shader() -> ShaderRef {
         "embedded://world_water/shaders/water/water_vertex.wesl".into()
