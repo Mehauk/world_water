@@ -1,6 +1,8 @@
 use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
 
+use crate::bodies::flow_edit::FlowGrid;
+
 pub const LBM_D2Q9_E: [IVec2; 9] = [
     IVec2::ZERO,
     IVec2::new(1, 0),
@@ -164,6 +166,23 @@ impl LbmGrid {
             self.depth[cell] = depth;
             self.velocity[cell] = Vec2::ZERO;
             self.f[cell] = lbm_equilibrium(depth, 0.0, 0.0, &self.params);
+        }
+    }
+
+    pub fn initialize_with(&mut self, depth: &[f32], velocity: &[Vec2]) {
+        let cells = self.width * self.height;
+        for cell in 0..cells {
+            if self.is_solid(cell) {
+                self.depth[cell] = 0.0;
+                self.velocity[cell] = Vec2::ZERO;
+                self.f[cell] = [0.0; 9];
+                continue;
+            }
+            let h = depth[cell].max(0.0);
+            let u = velocity[cell];
+            self.depth[cell] = h;
+            self.velocity[cell] = u;
+            self.f[cell] = lbm_equilibrium(h, u.x, u.y, &self.params);
         }
     }
 
@@ -345,19 +364,23 @@ impl LbmGrid {
                         let rho = self.outflow_depth.max(1.0e-3);
                         if west {
                             let ux = c * (1.0 - (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6])) / rho);
-                            let uy = c * (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * (1.0 - ux / c));
+                            let uy =
+                                c * (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * (1.0 - ux / c).max(1.0e-3));
                             self.f[cell] = self.zou_he(cell, rho, ux, uy, [1, 2, 8]);
                         } else if east {
                             let ux = c * ((f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho - 1.0);
-                            let uy = c * (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux / c));
+                            let uy =
+                                c * (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux / c).max(1.0e-3));
                             self.f[cell] = self.zou_he(cell, rho, ux, uy, [5, 4, 6]);
                         } else if south {
                             let uy = c * (1.0 - (f[0] + f[1] + f[5] + 2.0 * (f[6] + f[7] + f[8])) / rho);
-                            let ux = c * (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * (1.0 - uy / c));
+                            let ux =
+                                c * (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * (1.0 - uy / c).max(1.0e-3));
                             self.f[cell] = self.zou_he(cell, rho, ux, uy, [2, 3, 4]);
                         } else if north {
                             let uy = c * ((f[0] + f[1] + f[5] + 2.0 * (f[2] + f[3] + f[4])) / rho - 1.0);
-                            let ux = c * (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * (1.0 + uy / c));
+                            let ux =
+                                c * (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * (1.0 + uy / c).max(1.0e-3));
                             self.f[cell] = self.zou_he(cell, rho, ux, uy, [6, 7, 8]);
                         }
                     }
@@ -454,6 +477,138 @@ pub fn bake_flow_map(grid: &mut LbmGrid, steps: usize) -> LbmFlowMap {
         height: grid.height,
         depth: grid.depth.clone(),
         flow: grid.velocity.clone(),
+    }
+}
+
+const CHANNEL_DEPTH: f32 = 0.05;
+const CHANNEL_SPEED: f32 = 0.02;
+
+const CHANNEL_TAU: f32 = 0.55;
+const CHANNEL_SHALLOWEST_FRACTION: f32 = 0.4;
+
+#[derive(Clone, Copy, Debug)]
+pub enum ChannelCell {
+    Bank,
+    Water { fullness: f32, direction: Vec2 },
+    Boulder,
+}
+
+pub struct ChannelShape {
+    pub origin: Vec2,
+    pub texel: f32,
+    pub width: usize,
+    pub height: usize,
+    pub travel: Vec2,
+    pub cells: Vec<ChannelCell>,
+}
+
+impl ChannelShape {
+    pub fn index(&self, x: usize, y: usize) -> usize {
+        y * self.width + x
+    }
+
+    pub fn world_at(&self, x: usize, y: usize) -> Vec2 {
+        self.origin + (vec2(x as f32, y as f32) + Vec2::splat(0.5)) * self.texel
+    }
+}
+
+pub struct ChannelFlow {
+    pub grid: FlowGrid,
+    pub fluid: Vec<bool>,
+    pub depth: Vec<f32>,
+}
+
+impl ChannelFlow {
+    pub fn mean_speed(&self) -> f32 {
+        let mut total = 0.0;
+        let mut wet = 0usize;
+        for (cell, fluid) in self.fluid.iter().enumerate() {
+            if *fluid {
+                total += self.grid.flow[cell].length();
+                wet += 1;
+            }
+        }
+        if wet == 0 {
+            return 0.0;
+        }
+        total / wet as f32
+    }
+
+    pub fn scale_by(&mut self, gain: f32) {
+        for flow in &mut self.grid.flow {
+            *flow *= gain;
+        }
+    }
+}
+
+pub fn solve_channel(shape: &ChannelShape, steps: usize) -> ChannelFlow {
+    let cells = shape.width * shape.height;
+    let mut grid = LbmGrid::new(
+        shape.width,
+        shape.height,
+        LbmParams {
+            tau: CHANNEL_TAU,
+            ..default()
+        },
+    );
+    let mut depth = vec![0.0f32; cells];
+    let mut seed = vec![Vec2::ZERO; cells];
+    let mut fluid = vec![false; cells];
+    for cell in 0..cells {
+        match shape.cells[cell] {
+            ChannelCell::Bank => grid.boundary[cell] = LbmBoundary::NoSlip,
+            ChannelCell::Boulder => grid.boundary[cell] = LbmBoundary::NoSlip,
+            ChannelCell::Water { fullness, direction } => {
+                fluid[cell] = true;
+                depth[cell] = CHANNEL_DEPTH * fullness.clamp(CHANNEL_SHALLOWEST_FRACTION, 1.0);
+                seed[cell] = direction.normalize_or_zero() * CHANNEL_SPEED;
+            }
+        }
+    }
+
+    let eastward = shape.travel.x.abs() >= shape.travel.y.abs();
+    let upstream_low = if eastward {
+        shape.travel.x >= 0.0
+    } else {
+        shape.travel.y >= 0.0
+    };
+    for y in 0..shape.height {
+        for x in 0..shape.width {
+            let cell = shape.index(x, y);
+            if !fluid[cell] {
+                continue;
+            }
+            let low = if eastward { x == 0 } else { y == 0 };
+            let high = if eastward {
+                x + 1 == shape.width
+            } else {
+                y + 1 == shape.height
+            };
+            let inflow = if upstream_low { low } else { high };
+            let outflow = if upstream_low { high } else { low };
+            if inflow {
+                grid.boundary[cell] = LbmBoundary::Inflow;
+            }
+            if outflow {
+                grid.boundary[cell] = LbmBoundary::Outflow;
+            }
+        }
+    }
+
+    grid.inflow_velocity = shape.travel.normalize_or_zero() * CHANNEL_SPEED;
+    grid.outflow_depth = CHANNEL_DEPTH;
+    grid.initialize_with(&depth, &seed);
+    let map = bake_flow_map(&mut grid, steps);
+    ChannelFlow {
+        grid: FlowGrid {
+            origin: shape.origin,
+            texel: shape.texel,
+            width: shape.width,
+            height: shape.height,
+            flow: map.flow,
+        },
+        fluid,
+        depth: map.depth,
     }
 }
 
@@ -892,5 +1047,140 @@ mod tests {
         assert!(source.contains("c * (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * max(1.0 - uy / c, 1.0e-3))"));
         assert!(source.contains("c * (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * max(1.0 + uy / c, 1.0e-3))"));
         assert!(!source.contains("(c * c)"));
+    }
+
+    #[test]
+    fn the_north_outflow_recovers_a_diagonal_velocity() {
+        let mut grid = LbmGrid::new(8, 8, LbmParams::default());
+        for x in 0..grid.width {
+            let cell = grid.index(x, grid.height - 1);
+            grid.boundary[cell] = LbmBoundary::Outflow;
+        }
+        let (h, ux, uy) = (0.05f32, 0.012f32, 0.03f32);
+        let f_eq = lbm_equilibrium(h, ux, uy, &grid.params);
+        for x in 0..grid.width {
+            let cell = grid.index(x, grid.height - 1);
+            grid.f[cell] = f_eq;
+            grid.depth[cell] = h;
+            grid.velocity[cell] = vec2(ux, uy);
+        }
+        grid.outflow_depth = h;
+        grid.apply_boundaries();
+        let (h_back, u_back, v_back) = lbm_macroscopic(&grid.f[grid.index(4, 7)], 1.0);
+        assert!((h_back - h).abs() < 1.0e-5, "mass: {h_back}");
+        assert!(
+            (u_back - ux).abs() < 1.0e-4,
+            "the transverse velocity must survive: {u_back}"
+        );
+        assert!(
+            (v_back - uy).abs() < 1.0e-4,
+            "the outflow must drain north, not suck: {v_back}"
+        );
+    }
+
+    #[test]
+    fn an_inflow_at_the_outflow_stays_finite() {
+        let mut grid = LbmGrid::new(8, 8, LbmParams::default());
+        for x in 0..grid.width {
+            let cell = grid.index(x, grid.height - 1);
+            grid.boundary[cell] = LbmBoundary::Outflow;
+            grid.f[cell] = [0.0; 9];
+            grid.depth[cell] = 0.05;
+        }
+        grid.outflow_depth = 0.05;
+        grid.apply_boundaries();
+        assert!(
+            grid.f.iter().all(|pop| pop.iter().all(|v| v.is_finite())),
+            "a reversed outflow must not divide by zero"
+        );
+    }
+
+    fn straight_channel() -> ChannelShape {
+        let width = 24usize;
+        let height = 60usize;
+        let mut cells = vec![ChannelCell::Bank; width * height];
+        for y in 0..height {
+            for x in 8..16 {
+                cells[y * width + x] = ChannelCell::Water {
+                    fullness: 1.0,
+                    direction: Vec2::Y,
+                };
+            }
+        }
+        ChannelShape {
+            origin: Vec2::ZERO,
+            texel: 0.5,
+            width,
+            height,
+            travel: Vec2::Y,
+            cells,
+        }
+    }
+
+    #[test]
+    fn initialize_with_seeds_mass_and_momentum() {
+        let mut grid = LbmGrid::new(4, 4, LbmParams::default());
+        let boulder = grid.index(0, 0);
+        grid.boundary[boulder] = LbmBoundary::NoSlip;
+        grid.initialize_with(&vec![0.05; 16], &vec![vec2(0.02, 0.0); 16]);
+        assert_eq!(grid.depth[grid.index(0, 0)], 0.0, "a boulder stays dry");
+        assert_eq!(grid.velocity[grid.index(0, 0)], Vec2::ZERO);
+        let (h, u, v) = lbm_macroscopic(&grid.f[grid.index(2, 2)], 1.0);
+        assert!((h - 0.05).abs() < 1.0e-5, "seeded mass: {h}");
+        assert!((u - 0.02).abs() < 1.0e-4, "seeded momentum: {u}");
+        assert!(v.abs() < 1.0e-6, "seeded sideways: {v}");
+    }
+
+    #[test]
+    fn the_channel_solver_carries_the_current_end_to_end() {
+        let solved = solve_channel(&straight_channel(), 300);
+        assert!(
+            solved.grid.flow.iter().all(|flow| flow.is_finite()),
+            "the solve blew up"
+        );
+        let inlet = solved.grid.flow[solved.grid.index(12, 2)].length();
+        let outlet = solved.grid.flow[solved.grid.index(12, 57)].length();
+        assert!(inlet > 0.0, "the inflow must push");
+        assert!(
+            outlet > inlet * 0.5,
+            "the current must reach the outflow: {inlet} -> {outlet}"
+        );
+    }
+
+    #[test]
+    fn the_channel_solver_refuses_banks_and_boulders() {
+        let mut shape = straight_channel();
+        for y in 28..33 {
+            for x in 10..14 {
+                shape.cells[y * shape.width + x] = ChannelCell::Boulder;
+            }
+        }
+        let solved = solve_channel(&shape, 200);
+        assert!(!solved.fluid[solved.grid.index(12, 30)]);
+        assert!(!solved.fluid[solved.grid.index(2, 30)]);
+        assert!(solved.grid.flow[solved.grid.index(12, 30)].length() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_shallow_bar_runs_faster_than_deep_water() {
+        let deep = straight_channel();
+        let mut shallow = straight_channel();
+        let width = shallow.width;
+        for y in 26..35 {
+            for x in 8..16 {
+                shallow.cells[y * width + x] = ChannelCell::Water {
+                    fullness: 0.3,
+                    direction: Vec2::Y,
+                };
+            }
+        }
+        let flat = solve_channel(&deep, 300);
+        let barred = solve_channel(&shallow, 300);
+        let over = barred.grid.flow[barred.grid.index(12, 30)].length();
+        let open = flat.grid.flow[flat.grid.index(12, 30)].length();
+        assert!(
+            over > open * 1.2,
+            "continuity must hurry the shallow bar: {over} vs {open}"
+        );
     }
 }

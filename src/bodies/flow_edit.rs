@@ -29,26 +29,42 @@ impl FlowGrid {
         self.origin
             + vec2((x as f32 + 0.5) * self.texel, (y as f32 + 0.5) * self.texel)
     }
+
+    pub fn cell_at(&self, world: Vec2) -> Option<usize> {
+        let at = (world - self.origin) / self.texel;
+        if at.x < 0.0 || at.y < 0.0 {
+            return None;
+        }
+        let x = at.x as usize;
+        let y = at.y as usize;
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        Some(self.index(x, y))
+    }
 }
 
+#[derive(Clone, Debug)]
 pub struct FlowBrush {
     pub center: Vec2,
     pub radius: f32,
     pub flow: Vec2,
 }
 
+#[derive(Clone, Debug)]
 pub struct FlowSpline {
     pub spec: SplineSpec,
     pub width: f32,
     pub speed: Option<f32>,
 }
 
+#[derive(Clone, Debug)]
 pub enum FlowEdit {
     Brush(FlowBrush),
     Spline(FlowSpline),
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FlowEditLayer {
     pub edits: Vec<FlowEdit>,
 }
