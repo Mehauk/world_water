@@ -10,7 +10,7 @@ import bevy_shader_kit::shaders::math::normal::tilt_normal;
 import package::shaders::water::body::body_hull_distance;
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
 import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_vert_damp, coast_wave};
-import package::shaders::water::detail::{detail, detail_foam, detail_slope};
+import package::shaders::water::detail::{detail, detail_field, detail_foam};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
@@ -18,6 +18,7 @@ import package::shaders::water::foam_grid::foam_advected_at;
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
 };
+import package::shaders::water::lean_frame::{lean_eigen, lean_perceptual_roughness};
 import package::shaders::water::material_data::{WaterBodyMaterial, water_body_material, water_body_reflection_enabled, water_body_reflection_sphere};
 import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
@@ -98,9 +99,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     ctx.ripple = vec2<f32>(0.0);
     ctx.slope = vec2<f32>(0.0);
     ctx.fft_foam = 0.0;
+    var lean_cov: vec3<f32> = vec3<f32>(0.0);
     @if(WATER_DETAIL) {
-        ctx.detail = detail_slope(ctx.p.xz, water.time, length(ctx.p - view.world_position), vt_bound_flow(ctx.p.xz));
+        let footprint = max(length(dpdx(ctx.p.xz)) + length(dpdy(ctx.p.xz)), 1.0e-3);
+        let field = detail_field(ctx.p.xz, water.time, footprint, vt_bound_flow(ctx.p.xz));
+        ctx.detail = field.slope;
         ctx.slope = ctx.detail * detail.normal_gain;
+        lean_cov = field.cov;
     }
     @if(WATER_FFT) {
         let fft_s = fft_surface(in.uv, water.time);
@@ -198,6 +203,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
     }
     pbr_input.material.reflectance = pbr_input.material.reflectance * edge_fade;
+    @if(WATER_DETAIL) {
+        let lean = lean_eigen(lean_cov);
+        pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness + lean_perceptual_roughness(lean, detail.lean_gain), 0.0, 1.0);
+    }
     @if(WATER_COAST) {
         let gloss_fade = smoothstep(0.0, 0.04, vertical_depth);
         pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness + 0.25 * (1.0 - gloss_fade), 0.0, 1.0);

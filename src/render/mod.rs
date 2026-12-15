@@ -260,7 +260,7 @@ pub struct WaterDetail {
     pub blend_b: f32,
     pub normal_gain: f32,
     pub foam_gain: f32,
-    pub pad0: f32,
+    pub lean_gain: f32,
 }
 
 impl Default for WaterDetail {
@@ -277,7 +277,7 @@ impl Default for WaterDetail {
             blend_b: 0.25,
             normal_gain: 0.22,
             foam_gain: 0.6,
-            pad0: 0.0,
+            lean_gain: 0.5,
         }
     }
 }
@@ -971,7 +971,7 @@ const WATER_SHADER_SOURCE: &str = include_str!("../shaders/water/water.wesl");
 const WATER_SLOTS: [ShaderSlot; 13] = [
     ShaderSlot {
         hook: ShaderHook::SurfaceDetail,
-        default: "    @if(WATER_DETAIL) {\n        ctx.detail = detail_slope(ctx.p.xz, water.time, length(ctx.p - view.world_position), vt_bound_flow(ctx.p.xz));\n        ctx.slope = ctx.detail * detail.normal_gain;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(in.uv, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy * body_material.waves.fft;\n        ctx.fft_foam = fft_s.z * body_material.waves.fft;\n    }\n",
+        default: "    @if(WATER_DETAIL) {\n        let footprint = max(length(dpdx(ctx.p.xz)) + length(dpdy(ctx.p.xz)), 1.0e-3);\n        let field = detail_field(ctx.p.xz, water.time, footprint, vt_bound_flow(ctx.p.xz));\n        ctx.detail = field.slope;\n        ctx.slope = ctx.detail * detail.normal_gain;\n        lean_cov = field.cov;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(in.uv, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy * body_material.waves.fft;\n        ctx.fft_foam = fft_s.z * body_material.waves.fft;\n    }\n",
         locator: None,
     },
     ShaderSlot {
@@ -1767,6 +1767,7 @@ mod tests {
             "blend_b",
             "normal_gain",
             "foam_gain",
+            "lean_gain",
         ] {
             assert!(
                 source.contains(&format!("{field}:")),
@@ -1774,6 +1775,32 @@ mod tests {
             );
         }
         assert!(source.contains("@binding(105)"));
+    }
+
+    #[test]
+    fn unresolved_detail_becomes_roughness_instead_of_a_mirror() {
+        let detail = include_str!("../shaders/water/detail.wesl");
+        assert!(
+            detail.contains("detail_resolved(slow_wavelength, footprint)"),
+            "each detail octave must be kept only while the pixel footprint resolves it"
+        );
+        assert!(
+            detail.contains("(1.0 - slow_kept)"),
+            "the discarded fraction of an octave must be handed to the LEAN covariance"
+        );
+        assert!(
+            detail.contains("atan2(align.y, align.x)"),
+            "hex tiles must rotate toward the local flow"
+        );
+        let water = include_str!("../shaders/water/water.wesl");
+        assert!(
+            water.contains("lean_eigen(lean_cov)"),
+            "the LEAN covariance must reach the fragment shader"
+        );
+        assert!(
+            water.contains("lean_perceptual_roughness(lean, detail.lean_gain)"),
+            "LEAN must broaden the specular roughness instead of leaving a mirror"
+        );
     }
 
     #[test]
