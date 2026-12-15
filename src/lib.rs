@@ -39,6 +39,7 @@ pub use query::{
     FloatingHull, HullEmission, WaterQuery, WaterSample, beer_lambert, light_shaft_intensity,
     step_hull, submerged_at,
 };
+pub use render::foam_trail::{FoamTrailGrid, FoamTrailGpuPlugin, FoamTrailUniform};
 pub use render::mesh::{Sea, SeaRing};
 pub use render::prepass::*;
 pub use render::surface_prepass::{WaterPrepassMirror, WaterPrepassView, WaterSurfacePrepassPlugin};
@@ -75,6 +76,7 @@ impl Plugin for WaterKitPlugin {
             .add_plugins(PostProcessPlugin::<UnderwaterPostProcess>::default())
             .add_plugins(render::surface_prepass::WaterSurfacePrepassPlugin)
             .add_plugins(render::surface_wave::SurfaceWaveGpuPlugin)
+            .add_plugins(render::foam_trail::FoamTrailGpuPlugin)
             .add_systems(Update, sync_dynamic_params_for::<WaterMaterial>);
     }
 }

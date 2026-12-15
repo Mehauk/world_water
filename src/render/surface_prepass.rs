@@ -75,7 +75,7 @@ impl Plugin for WaterSurfacePrepassPlugin {
             .add_plugins(ExtractComponentPlugin::<WaterPrepassView>::default())
             .add_systems(Startup, init_prepass_target)
             .add_systems(
-                Update,
+                PostUpdate,
                 (
                     mirror_water_surfaces,
                     sync_prepass_mirrors,

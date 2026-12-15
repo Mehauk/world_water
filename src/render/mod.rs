@@ -37,6 +37,7 @@ use crate::render::mesh::{
 };
 use crate::simulation::{scalar_placeholder_image, terrain_sampler};
 
+pub mod foam_trail;
 pub mod mesh;
 pub mod prepass;
 pub mod surface_prepass;
@@ -583,6 +584,10 @@ pub struct WaterMaterialExt {
     pub surface_wave: Handle<Image>,
     #[uniform(122)]
     pub surface_wave_field: surface_wave::SurfaceWaveUniform,
+    #[texture(123, sample_type = "float", filterable = false)]
+    pub foam_advected: Handle<Image>,
+    #[uniform(124)]
+    pub foam_advected_field: surface_wave::SurfaceWaveUniform,
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
@@ -621,6 +626,8 @@ impl Default for WaterMaterialExt {
             coast_settings: default(),
             surface_wave: default(),
             surface_wave_field: default(),
+            foam_advected: default(),
+            foam_advected_field: default(),
             foam: true,
             optics: true,
             ripples: true,
@@ -916,6 +923,7 @@ pub(crate) fn setup_water_surface(
             terrain_height: placeholder_terrain_image(&mut images),
             flood_depth: scalar_placeholder_image(&mut images, 1.0),
             surface_wave: scalar_placeholder_image(&mut images, 0.0),
+            foam_advected: scalar_placeholder_image(&mut images, 0.0),
             swell_displacement: placeholder.clone(),
             swell_derivatives: placeholder.clone(),
             chop_displacement: placeholder.clone(),

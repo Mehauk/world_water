@@ -14,6 +14,7 @@ import package::shaders::water::detail::{detail, detail_foam, detail_slope};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
+import package::shaders::water::foam_grid::foam_advected_at;
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
 };
@@ -33,6 +34,7 @@ const WATER_CONE_RIM_WIDTH: f32 = 0.1;
 const WATER_SKY_GAIN: f32 = 1.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 const WATER_SSS_GAIN: f32 = 0.5;
+const FOAM_TRAIL_LACE_FLOOR: f32 = 0.45;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -206,6 +208,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             ctx.edge = max(ctx.edge, body_contact_mask(body_distance));
         }
         ctx.pattern = foam_web(ctx.p.xz, water.time);
+        ctx.edge = max(
+            ctx.edge,
+            foam_advected_at(ctx.p.xz) * mix(FOAM_TRAIL_LACE_FLOOR, 1.0, ctx.pattern),
+        );
         @if(WATER_COAST) {
             if (open_coast) {
                 ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern));

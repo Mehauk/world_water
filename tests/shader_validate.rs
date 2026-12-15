@@ -34,6 +34,7 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
         "water/swe_velocity",
         "water/swe_particles",
         "water/foam_sim",
+        "water/foam_trail",
         "water/surface_wave",
         "water/water_prepass",
         "water/hex_tiling",
@@ -63,6 +64,7 @@ fn every_self_contained_library_validates_as_wgsl() {
         "water/fft",
         "water/coast",
         "water/foam",
+        "water/foam_grid",
         "water/caustics",
     ] {
         assert!(
