@@ -50,9 +50,7 @@ pub struct WaterPrepassMirror {
 }
 
 #[derive(Component)]
-struct WaterPrepassCamera {
-    main: Entity,
-}
+struct WaterPrepassCamera;
 
 #[derive(Component, ExtractComponent, Clone, Default)]
 #[extract_app(RenderApp)]
@@ -250,7 +248,7 @@ fn sync_prepass_cameras(
                     Msaa::Off,
                     (*projection).clone(),
                     Transform::from_matrix(transform.to_matrix()),
-                    WaterPrepassCamera { main },
+                    WaterPrepassCamera,
                 ))
                 .id();
             state.cameras.insert(main, spawned);

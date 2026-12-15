@@ -708,6 +708,9 @@ pub struct UnderwaterPostProcess {
     pub shaft_range: f32,
     pub meniscus_color: Vec3,
     pub eye_sub: f32,
+    pub terrain_field: WorldField,
+    pub wet_lens: f32,
+    pub shaft_steps: f32,
 }
 
 impl Default for UnderwaterPostProcess {
@@ -728,6 +731,9 @@ impl Default for UnderwaterPostProcess {
             shaft_range: 12.0,
             meniscus_color: Vec3::new(0.55, 0.75, 0.72),
             eye_sub: 0.0,
+            terrain_field: WorldField::default(),
+            wet_lens: 0.0,
+            shaft_steps: 16.0,
         }
     }
 }
@@ -744,7 +750,7 @@ impl PostProcessEffect for UnderwaterPostProcess {
     }
 
     fn is_enabled(&self) -> bool {
-        self.enabled != 0
+        self.enabled != 0 || self.wet_lens > 0.0
     }
 
     fn extra_layout() -> Option<BindGroupLayoutDescriptor> {
@@ -1553,7 +1559,7 @@ mod tests {
 
     #[test]
     fn uniform_matches_the_shader_layout() {
-        assert_eq!(UnderwaterPostProcess::min_size().get(), 352);
+        assert_eq!(UnderwaterPostProcess::min_size().get(), 384);
     }
 
     #[test]
@@ -1574,6 +1580,10 @@ mod tests {
             "shaft_anisotropy:",
             "shaft_range:",
             "meniscus_color:",
+            "eye_sub:",
+            "terrain_field: WorldField,",
+            "wet_lens:",
+            "shaft_steps:",
         ] {
             assert!(
                 source.contains(field),

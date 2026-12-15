@@ -20,6 +20,7 @@ pub struct WaterQualityConfig {
     pub ocean_subd_max_level: u32,
     pub vt_pool_px: usize,
     pub ssr_steps: u32,
+    pub shaft_steps: u32,
 }
 
 impl Default for WaterQualityConfig {
@@ -45,6 +46,7 @@ impl WaterQualityConfig {
                 ocean_subd_max_level: 5,
                 vt_pool_px: 1024,
                 ssr_steps: 0,
+                shaft_steps: 0,
             },
             WaterQuality::Console => Self {
                 swe_resolution: 512,
@@ -60,6 +62,7 @@ impl WaterQualityConfig {
                 ocean_subd_max_level: 6,
                 vt_pool_px: 2048,
                 ssr_steps: 16,
+                shaft_steps: 8,
             },
             WaterQuality::Pc => Self {
                 swe_resolution: 1024,
@@ -75,6 +78,7 @@ impl WaterQualityConfig {
                 ocean_subd_max_level: 8,
                 vt_pool_px: 8192,
                 ssr_steps: 24,
+                shaft_steps: 16,
             },
         }
     }
@@ -201,6 +205,7 @@ mod tests {
                 assert!(big.hex_tiled_lean);
             }
             assert!(small.ssr_steps <= big.ssr_steps);
+            assert!(small.shaft_steps <= big.shaft_steps);
         }
     }
 
