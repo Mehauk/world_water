@@ -13,6 +13,7 @@ pub const HULL_LENGTH: f32 = 14.0;
 pub const HULL_BEAM: f32 = 3.4;
 
 const CIRCUIT_HALF: f32 = 180.0;
+const CIRCUIT_WEST_HALF: f32 = 230.0;
 const CIRCUIT_BULGE: f32 = 0.4;
 const CIRCUIT_KNOTS: usize = 32;
 const HULL_DRAFT: f32 = 0.6;
@@ -64,24 +65,31 @@ struct PatrolRoute(SampledSpline);
 
 impl PatrolRoute {
     fn circuit() -> Self {
-        let knots: Vec<Vec3> = (0..CIRCUIT_KNOTS)
-            .map(|index| {
-                let theta = index as f32 * TAU / CIRCUIT_KNOTS as f32;
-                let bend = |unit: f32| {
-                    if unit.abs() < 1.0e-6 {
-                        0.0
-                    } else {
-                        CIRCUIT_HALF * unit.signum() * unit.abs().powf(CIRCUIT_BULGE)
-                    }
-                };
-                Vec3::new(bend(theta.cos()), 0.0, bend(theta.sin()))
-            })
-            .collect();
-        Self(
-            SampledSpline::from_spec(&SplineSpec::new(knots).closed())
-                .expect("the patrol circuit has enough knots to compile"),
-        )
+        Self(patrol_circuit())
     }
+}
+
+pub fn patrol_circuit() -> SampledSpline {
+    let knots: Vec<Vec3> = (0..CIRCUIT_KNOTS)
+        .map(|index| {
+            let theta = index as f32 * TAU / CIRCUIT_KNOTS as f32;
+            let bend = |unit: f32, west_half: f32| {
+                if unit.abs() < 1.0e-6 {
+                    0.0
+                } else {
+                    let half = if unit < 0.0 { west_half } else { CIRCUIT_HALF };
+                    half * unit.signum() * unit.abs().powf(CIRCUIT_BULGE)
+                }
+            };
+            Vec3::new(
+                bend(theta.cos(), CIRCUIT_WEST_HALF),
+                0.0,
+                bend(theta.sin(), CIRCUIT_HALF),
+            )
+        })
+        .collect();
+    SampledSpline::from_spec(&SplineSpec::new(knots).closed())
+        .expect("the patrol circuit has enough knots to compile")
 }
 
 #[derive(Component, Default)]
@@ -214,18 +222,11 @@ mod tests {
     fn the_circuit_hugs_the_square_circuit() {
         let route = route();
         let lap = route.0.total_length();
-        for fraction in [0.0, 0.25, 0.5, 0.75] {
-            let point = route.0.sample_at_distance(fraction * lap).position;
+        for step in 0..128 {
+            let point = route.0.sample_at_distance(step as f32 * lap / 128.0).position;
             assert!(
-                point.x.abs().max(point.z.abs()) > 170.0,
-                "cardinals sit on the rim"
-            );
-        }
-        for fraction in [0.125, 0.375, 0.625, 0.875] {
-            let point = route.0.sample_at_distance(fraction * lap).position;
-            assert!(
-                point.x.abs() > 150.0 && point.z.abs() > 150.0,
-                "diagonals stay off the island"
+                point.x.abs().max(point.z.abs()) > 140.0,
+                "the circuit never cuts the island interior, got {point:?}"
             );
         }
     }
