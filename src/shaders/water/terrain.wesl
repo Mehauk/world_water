@@ -16,7 +16,8 @@ fn terrain_spill_at(world_xz: vec2<f32>) -> f32 {
 
 fn terrain_gradient_at(world_xz: vec2<f32>) -> vec2<f32> {
     let size = vec2<f32>(textureDimensions(terrain_height_map));
-    let step = vec2<f32>(1.0 / max(terrain_field.inv_size.x * size.x, 1.0), 1.0 / max(terrain_field.inv_size.y * size.y, 1.0));
+    let texel = vec2<f32>(1.0 / (terrain_field.inv_size.x * size.x), 1.0 / (terrain_field.inv_size.y * size.y));
+    let step = texel * 0.5;
     let dh = vec2<f32>(
         terrain_height_at(world_xz + vec2<f32>(step.x, 0.0)) - terrain_height_at(world_xz - vec2<f32>(step.x, 0.0)),
         terrain_height_at(world_xz + vec2<f32>(0.0, step.y)) - terrain_height_at(world_xz - vec2<f32>(0.0, step.y)),
