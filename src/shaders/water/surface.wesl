@@ -55,7 +55,7 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
     wave_normal = mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, ocean_waves);
     let wake = wake_effects(swell_rest, water.time);
     disp = vec3<f32>(disp.x, disp.y + wake.x * ocean_waves, disp.z);
-    disp = vec3<f32>(disp.x, disp.y + wave_grid_height(swell_rest), disp.z);
+    disp = vec3<f32>(disp.x, disp.y + wave_grid_height(swell_rest) * ocean_waves, disp.z);
     let horiz_damp = shore_horiz_damp(rest_depth);
     disp = vec3<f32>(disp.x * horiz_damp, disp.y, disp.z * horiz_damp);
     let displaced = swell_rest + disp.xz;

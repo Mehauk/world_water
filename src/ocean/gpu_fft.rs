@@ -5,7 +5,7 @@ use bevy::{
     image::ImageSampler,
     prelude::*,
     render::{
-        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+        Extract, ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems,
         render_asset::RenderAssets,
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindingResource,
@@ -800,6 +800,7 @@ fn plane_view(texture: &Texture, mip: u32) -> TextureView {
 pub struct GpuFftField {
     pub enabled: bool,
     pub ready: bool,
+    pub dispatched: bool,
     pub resolution: usize,
     pub time: f32,
     pub epoch: u32,
@@ -819,6 +820,7 @@ impl Default for GpuFftField {
         Self {
             enabled: false,
             ready: false,
+            dispatched: false,
             resolution: 0,
             time: 0.0,
             epoch: 1,
@@ -839,6 +841,7 @@ impl GpuFftField {
     fn allocate(&mut self, resolution: usize, images: &mut Assets<Image>) {
         self.resolution = resolution;
         self.ready = false;
+        self.dispatched = false;
         self.warmup = 0;
         self.epoch += 1;
         let levels = mip_levels(resolution);
@@ -852,7 +855,7 @@ impl GpuFftField {
                 self.dst[cascade][slot] =
                     images.add(scratch_image(resolution, 1, TextureFormat::Rg32Float));
             }
-            self.displacement[cascade] = images.add(banded_image(resolution, 1));
+            self.displacement[cascade] = images.add(banded_image(resolution, levels));
             self.derivatives[cascade] = images.add(banded_image(resolution, levels));
         }
     }
@@ -897,7 +900,7 @@ fn advance_gpu_fft_time(time: Res<Time>, mut field: ResMut<GpuFftField>) {
 }
 
 fn publish_gpu_fft(field: Res<GpuFftField>, mut textures: Option<ResMut<FftWaterTextures>>) {
-    let (Some(textures), true) = (textures.as_deref_mut(), field.ready) else {
+    let (Some(textures), true) = (textures.as_deref_mut(), field.ready && field.dispatched) else {
         return;
     };
     if textures.live && textures.swell_displacement == field.displacement[0] {
@@ -983,6 +986,15 @@ fn extract_gpu_fft(
         .collect();
 }
 
+fn sync_gpu_fft_dispatched(mut main_world: ResMut<MainWorld>, state: Res<GpuFftState>) {
+    if !state.dispatched {
+        return;
+    }
+    if let Some(mut field) = main_world.get_resource_mut::<GpuFftField>() {
+        field.dispatched = true;
+    }
+}
+
 fn layout_spectrum() -> BindGroupLayoutDescriptor {
     BindGroupLayoutDescriptor {
         label: SYNTH.into(),
@@ -1048,6 +1060,8 @@ fn layout_mip() -> BindGroupLayoutDescriptor {
             uniform(0, FftSynthUniform::min_size().get()),
             sampled_2d_unfilterable(19),
             storage_2d_write(20, TextureFormat::Rgba16Float),
+            sampled_2d_unfilterable(21),
+            storage_2d_write(22, TextureFormat::Rgba16Float),
         ],
     }
 }
@@ -1083,6 +1097,7 @@ struct CascadePlanes<'a> {
     dst: [&'a TextureView; 4],
     displacement: TextureView,
     mips: Vec<TextureView>,
+    disp_mips: Vec<TextureView>,
 }
 
 #[derive(Clone)]
@@ -1202,6 +1217,8 @@ fn build_cascade_groups(
                     BindGroupEntry { binding: 0, resource: stages.stage(MIP_STAGE + level) },
                     BindGroupEntry { binding: 19, resource: plane(&planes.mips[level]) },
                     BindGroupEntry { binding: 20, resource: plane(&planes.mips[level + 1]) },
+                    BindGroupEntry { binding: 21, resource: plane(&planes.disp_mips[level]) },
+                    BindGroupEntry { binding: 22, resource: plane(&planes.disp_mips[level + 1]) },
                 ],
             )
         })
@@ -1218,6 +1235,7 @@ struct GpuFftState {
     groups: Vec<Vec<BindGroup>>,
     bound: Vec<BoundCascade>,
     epoch_done: u32,
+    dispatched: bool,
 }
 
 fn run_gpu_fft(
@@ -1406,6 +1424,7 @@ fn run_gpu_fft(
     encoders.push(framed.finish());
     queue.submit(encoders);
     state.epoch_done = data.epoch;
+    state.dispatched = true;
 }
 
 struct ResolvedCascade<'a> {
@@ -1462,6 +1481,9 @@ impl<'a> ResolvedCascade<'a> {
             ],
             displacement: plane_view(&self.displacement.texture, 0),
             mips: (0..levels).map(|level| plane_view(&self.derivatives.texture, level)).collect(),
+            disp_mips: (0..levels)
+                .map(|level| plane_view(&self.displacement.texture, level))
+                .collect(),
         }
     }
 }
@@ -1518,7 +1540,7 @@ impl Plugin for GpuFftPlugin {
         render_app
             .init_resource::<GpuFftState>()
             .init_resource::<ExtractedGpuFft>()
-            .add_systems(ExtractSchedule, extract_gpu_fft)
+            .add_systems(ExtractSchedule, (extract_gpu_fft, sync_gpu_fft_dispatched))
             .add_systems(
                 Render,
                 run_gpu_fft.in_set(RenderSystems::PrepareResources),

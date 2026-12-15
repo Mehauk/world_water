@@ -21,7 +21,6 @@ const WATER_F0: f32 = 0.02;
 const SKY_HORIZON_POWER: f32 = 1.0;
 const SKY_GLOW_POWER: f32 = 10.0;
 const SKY_GLOW_GAIN: f32 = 1.0;
-const SKY_DOWN_DAMP: f32 = 0.35;
 const SKY_DOWN_HORIZON_WEIGHT: f32 = 0.7;
 const SKY_DOWN_GAIN: f32 = 0.9;
 
@@ -51,9 +50,12 @@ fn water_volume_in_scatter(
 }
 
 fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
-    let ray = reflect(-view_dir, normal);
+    var ray = reflect(-view_dir, normal);
+    if (ray.y < 0.0) {
+        ray = normalize(vec3<f32>(ray.x, 0.12, ray.z));
+    }
     let glow_tint = optics.sun_illuminance * SKY_GLOW_GAIN;
-    let sky = sky_radiance(
+    return sky_radiance(
         ray,
         optics.sky_zenith,
         optics.sky_horizon,
@@ -62,8 +64,6 @@ fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -
         SKY_HORIZON_POWER,
         SKY_GLOW_POWER,
     );
-    let damp = mix(SKY_DOWN_DAMP, 1.0, smoothstep(-0.4, 0.0, ray.y));
-    return sky * damp;
 }
 
 fn sky_reflectance(normal: vec3<f32>, view_dir: vec3<f32>) -> f32 {
@@ -191,7 +191,11 @@ fn ssr_reflection(
     if (steps <= 0.0) {
         return vec4<f32>(0.0);
     }
-    let ray = normalize(direction_world_to_view(reflect(-view_dir, normal)));
+    let ray_world = reflect(-view_dir, normal);
+    if (ray_world.y < -0.05) {
+        return vec4<f32>(0.0);
+    }
+    let ray = normalize(direction_world_to_view(ray_world));
     if (ray.z >= 0.0) {
         return vec4<f32>(0.0);
     }
@@ -230,6 +234,10 @@ fn ssr_reflection(
         }
     }
     if (hit_uv.x < 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let hit_world = (view.world_from_view * vec4<f32>(start + ray * hit_t, 1.0)).xyz;
+    if (hit_world.y < world_pos.y - 0.05) {
         return vec4<f32>(0.0);
     }
     let edge = smoothstep(0.0, SSR_EDGE_FADE, hit_uv.x) * smoothstep(0.0, SSR_EDGE_FADE, 1.0 - hit_uv.x)

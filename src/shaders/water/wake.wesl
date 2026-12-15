@@ -158,7 +158,7 @@ fn wake_arm_band(width: f32, wedge: f32, arm: f32, along: f32, side: f32, k: f32
     );
 }
 
-fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
+fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32, chop_fade: f32) -> vec4<f32> {
     if (head.count < 2u || head.beam <= 0.0 || head.lifetime <= 0.0) {
         return vec4<f32>(0.0);
     }
@@ -282,7 +282,7 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
 
         let churn_x = scrolling_fbm_2d(p * 0.45 + vec2<f32>(WAKE_CHURN_STEP, 0.0), time);
         let churn_z = scrolling_fbm_2d(p * 0.45 + vec2<f32>(0.0, WAKE_CHURN_STEP), time);
-        let chaos = (0.35 + churn) * glow * edge * WAKE_CHURN_SLOPE;
+        let chaos = (0.35 + churn) * glow * edge * WAKE_CHURN_SLOPE * chop_fade;
         slope = slope + vec2<f32>(churn_x - churn, churn_z - churn) * (chaos / WAKE_CHURN_STEP);
     }
     return vec4<f32>(height, slope.x, slope.y, min(foam, 1.0));
@@ -327,7 +327,7 @@ fn wake_effects(p: vec2<f32>, time: f32) -> vec4<f32> {
     let far = wake_far_field(p);
     var total = vec4<f32>(0.0);
     for (var head: u32 = 0u; head < WAKE_HEADS; head = head + 1u) {
-        total = total + wake_head_effects(wakes.heads[head], p, time);
+        total = total + wake_head_effects(wakes.heads[head], p, time, far);
     }
     for (var index: u32 = 0u; index < WAKE_SURGES; index = index + 1u) {
         if (index >= wakes.surge_count) {
@@ -335,5 +335,5 @@ fn wake_effects(p: vec2<f32>, time: f32) -> vec4<f32> {
         }
         total = total + wake_surge_effects(wakes.surges[index], p, time);
     }
-    return vec4<f32>(total.xyz * far, total.w);
+    return total;
 }

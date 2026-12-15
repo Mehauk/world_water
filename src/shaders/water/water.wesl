@@ -10,7 +10,7 @@ import bevy_shader_kit::shaders::math::normal::tilt_normal;
 import package::shaders::water::body::body_hull_distance;
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
 import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_vert_damp, coast_wave};
-import package::shaders::water::detail::{detail, detail_field, detail_footprint, detail_foam};
+import package::shaders::water::detail::{detail, detail_field, detail_footprint};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
@@ -118,7 +118,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         ctx.ripple = ripple_slope(ctx.p.xz, water.time);
         ctx.slope = ctx.slope + ctx.ripple * water.ripple_normal;
     }
-    ctx.slope = ctx.slope + wave_grid_slope(ctx.p.xz);
+    ctx.slope = ctx.slope + wave_grid_slope(ctx.p.xz) * ocean_waves;
     let wake = wake_effects(ctx.p.xz, water.time);
     ctx.slope = ctx.slope + wake.yz * wake_damp * ocean_waves;
     @if(WATER_COAST) {
@@ -127,6 +127,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let swell_tilt = length(pbr_input.N.xz);
     let facing_slope = select(-ctx.slope, ctx.slope, front);
     pbr_input.N = tilt_normal(pbr_input.N, facing_slope);
+    if (front) {
+        let ndv = dot(pbr_input.N, pbr_input.V);
+        if (ndv < 0.02) {
+            pbr_input.N = normalize(pbr_input.N + (0.02 - ndv) * pbr_input.V);
+        }
+    }
 
     ctx.depth = water.optics.max_depth;
     var optical_depth: f32 = water.optics.max_depth;
@@ -154,8 +160,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             bed_ndc = prepass_depth(in.position, 0u);
             behind_view_z = depth_ndc_to_view_z(bed_ndc);
         }
-        bed_uv = frag_coord_to_uv(probe.xy);
-        bed_world = bed_world_position(probe, bed_ndc);
+        if (bed_ndc <= 1.0e-5) {
+            bed_world = ctx.p + normalize(ctx.p - view.world_position) * water.optics.max_depth;
+        } else {
+            bed_world = bed_world_position(probe, bed_ndc);
+        }
         optical_depth = clamp(distance(ctx.p, bed_world), 0.0, water.optics.max_depth);
         vertical_depth = clamp(min(ctx.p.y - bed_world.y, geo_depth), 0.0, water.optics.max_depth);
         ctx.depth = select(max(-surface_view_z, 0.0), optical_depth, front);
@@ -165,7 +174,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     var body_distance: f32 = 1.0e6;
     @if(WATER_BODY_FOAM) {
-        body_distance = body_hull_distance(ctx.p);
+        if (ocean_waves > 0.5) {
+            body_distance = body_hull_distance(ctx.p);
+        }
     }
     var tir: f32 = 0.0;
     var cone_rim: f32 = 0.0;
@@ -222,11 +233,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         @if(WATER_FFT) {
             ctx.edge = max(ctx.edge, ctx.fft_foam);
         }
-        ctx.edge = max(ctx.edge, wake.w);
+        ctx.edge = max(ctx.edge, wake.w * ocean_waves);
         ctx.edge = max(ctx.edge, swe_foam_at(ctx.p.xz));
-        @if(WATER_DETAIL) {
-            ctx.edge = max(ctx.edge, detail_foam(ctx.detail));
-        }
         ctx.edge = max(ctx.edge, crest_foam(swell_tilt));
         @if(WATER_BODY_FOAM) {
             ctx.edge = max(ctx.edge, body_contact_mask(body_distance));
@@ -234,7 +242,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         ctx.pattern = foam_web(ctx.p.xz, water.time);
         ctx.edge = max(
             ctx.edge,
-            foam_advected_at(ctx.p.xz) * mix(FOAM_TRAIL_LACE_FLOOR, 1.0, ctx.pattern),
+            foam_advected_at(ctx.p.xz) * mix(FOAM_TRAIL_LACE_FLOOR, 1.0, ctx.pattern) * ocean_waves,
         );
         @if(WATER_COAST) {
             if (open_coast) {

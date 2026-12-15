@@ -47,7 +47,7 @@ pub fn surface_wave_max_resolution() -> usize {
     (WAVE_GRID_DOMAIN / ring_step(0)).floor() as usize
 }
 
-const BOW_STAMP_PER_SPEED: f32 = 0.06;
+const BOW_STAMP_PER_SPEED: f32 = 0.075;
 const BOW_STAMP_RADIUS: f32 = 1.2;
 const STERN_STAMP_SHARE: f32 = 0.8;
 const SPLASH_STAMP_PER_SPEED: f32 = 0.3;
@@ -277,13 +277,14 @@ impl SurfaceWaveGrid {
 }
 
 fn scalar_wave_image(size: usize) -> Image {
-    let mut image = Image::new_uninit(
+    let mut image = Image::new(
         Extent3d {
             width: size as u32,
             height: size as u32,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
+        vec![0u8; size * size * 4],
         FORMAT,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
@@ -580,6 +581,7 @@ struct SurfaceWaveGpuState {
     obstacles: StagedUniform,
     bind_groups: Option<[BindGroup; 4]>,
     bound: Option<BoundGrid>,
+    cleared_once: bool,
 }
 
 fn build_bind_groups(
@@ -724,7 +726,12 @@ fn run_surface_wave(
         terrain,
     };
 
-    state.sim.sync(&device, &queue, "surface_wave_sim", &data.sim);
+    let mut sim = data.sim;
+    if !state.cleared_once {
+        sim.advance_x = sim.size as i32;
+        sim.advance_y = sim.size as i32;
+    }
+    state.sim.sync(&device, &queue, "surface_wave_sim", &sim);
     state
         .field
         .sync(&device, &queue, "surface_wave_field", &data.terrain_field);
@@ -774,6 +781,7 @@ fn run_surface_wave(
         dispatch_into(&mut pass, pipelines[3], &bind_groups[3], groups);
     }
     queue.submit([scrolled.finish(), stamped.finish(), stepped.finish()]);
+    state.cleared_once = true;
 }
 
 pub struct SurfaceWaveGpuPlugin;

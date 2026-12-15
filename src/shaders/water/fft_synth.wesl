@@ -83,6 +83,12 @@ var fft_mip_src: texture_2d<f32>;
 @group(0) @binding(20)
 var fft_mip_dst: texture_storage_2d<rgba16float, write>;
 
+@group(0) @binding(21)
+var fft_disp_mip_src: texture_2d<f32>;
+
+@group(0) @binding(22)
+var fft_disp_mip_dst: texture_storage_2d<rgba16float, write>;
+
 var<workgroup> fft_ab: array<vec4<f32>, FFT_MAX>;
 var<workgroup> fft_cd: array<vec4<f32>, FFT_MAX>;
 
@@ -250,9 +256,9 @@ fn fft_synth_ifft(
             fft_ab[j] = u + v;
             fft_ab[j + half] = vec4<f32>(
                 dr.x * tw.x - di.x * tw.y,
-                di.x * tw.y + dr.x * tw.x,
+                dr.x * tw.y + di.x * tw.x,
                 dr.y * tw.x - di.y * tw.y,
-                di.y * tw.y + dr.y * tw.x,
+                dr.y * tw.y + di.y * tw.x,
             );
             let p = fft_cd[j];
             let q = fft_cd[j + half];
@@ -261,9 +267,9 @@ fn fft_synth_ifft(
             fft_cd[j] = p + q;
             fft_cd[j + half] = vec4<f32>(
                 er.x * tw.x - ei.x * tw.y,
-                ei.x * tw.y + er.x * tw.x,
+                er.x * tw.y + ei.x * tw.x,
                 er.y * tw.x - ei.y * tw.y,
-                ei.y * tw.y + er.y * tw.x,
+                er.y * tw.y + ei.y * tw.x,
             );
         }
         workgroupBarrier();
@@ -335,4 +341,9 @@ fn fft_synth_mip(@builtin(global_invocation_id) gid: vec3<u32>) {
     let c = textureLoad(fft_mip_src, vec2<i32>(x0, y1), 0);
     let d = textureLoad(fft_mip_src, vec2<i32>(x1, y1), 0);
     textureStore(fft_mip_dst, vec2<i32>(i32(gid.x), i32(gid.y)), (a + b + c + d) * 0.25);
+    let da = textureLoad(fft_disp_mip_src, vec2<i32>(x0, y0), 0);
+    let db = textureLoad(fft_disp_mip_src, vec2<i32>(x1, y0), 0);
+    let dc = textureLoad(fft_disp_mip_src, vec2<i32>(x0, y1), 0);
+    let dd = textureLoad(fft_disp_mip_src, vec2<i32>(x1, y1), 0);
+    textureStore(fft_disp_mip_dst, vec2<i32>(i32(gid.x), i32(gid.y)), (da + db + dc + dd) * 0.25);
 }
