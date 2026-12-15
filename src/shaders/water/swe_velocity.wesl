@@ -96,11 +96,16 @@ fn swe_advect(@builtin(global_invocation_id) gid: vec3<u32>) {
     let v_back = vec2<f32>(f32(gx) + 0.5, f32(gy)) - advect_scale * vec2<f32>(u_at_v, vel.y);
     var advected = vec2<f32>(swe_sample_u(u_back), swe_sample_v(v_back)) * swe.damping;
     let depth = textureLoad(swe_depth, here, 0).x;
-    if (depth > 1.0e-3) {
-        let gain = swe.time_step / max(depth, 0.01);
-        advected += vec2<f32>(swe.wind_x, swe.wind_y) * gain;
+    let depth_u = 0.5 * (textureLoad(swe_depth, vec2<i32>(swe_clamp_x(gx - 1), gy), 0).x + depth);
+    let depth_v = 0.5 * (textureLoad(swe_depth, vec2<i32>(gx, swe_clamp_y(gy - 1)), 0).x + depth);
+    if (depth_u > 1.0e-3) {
+        advected.x += swe.wind_x * (swe.time_step / max(depth_u, 0.01));
     }
-    advected *= depth / (depth + swe.time_step * SWE_BED_FRICTION);
+    if (depth_v > 1.0e-3) {
+        advected.y += swe.wind_y * (swe.time_step / max(depth_v, 0.01));
+    }
+    advected.x *= depth_u / (depth_u + swe.time_step * SWE_BED_FRICTION);
+    advected.y *= depth_v / (depth_v + swe.time_step * SWE_BED_FRICTION);
     let scale = swe.gravity * swe.time_step / swe.texel;
     if (gid.x == 0u || (mask & SWE_WALL_X) != 0u) {
         advected.x = 0.0;

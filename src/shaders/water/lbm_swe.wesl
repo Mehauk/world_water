@@ -339,15 +339,18 @@ fn lbm_boundaries(@builtin(global_invocation_id) gid: vec3<u32>) {
             let rho =
                 (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6])) / max(1.0 - ux / c, 1.0e-3);
             lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(1u, 2u, 8u));
-        } else if (east) {
+        }
+        if (east) {
             let rho =
                 (f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / max(1.0 + ux / c, 1.0e-3);
             lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(5u, 4u, 6u));
-        } else if (south) {
+        }
+        if (south) {
             let rho =
                 (f[0] + f[1] + f[5] + 2.0 * (f[6] + f[7] + f[8])) / max(1.0 - uy / c, 1.0e-3);
             lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(2u, 3u, 4u));
-        } else if (north) {
+        }
+        if (north) {
             let rho =
                 (f[0] + f[1] + f[5] + 2.0 * (f[2] + f[3] + f[4])) / max(1.0 + uy / c, 1.0e-3);
             lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(6u, 7u, 8u));
@@ -356,19 +359,22 @@ fn lbm_boundaries(@builtin(global_invocation_id) gid: vec3<u32>) {
         let rho = max(lbm_sim.outflow_depth, 1.0e-3);
         if (west) {
             let ux = c * (1.0 - (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6])) / rho);
-            let uy = c * (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * (1.0 - ux / c));
+            let uy = c * (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * max(1.0 - ux / c, 1.0e-3));
             lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(1u, 2u, 8u));
-        } else if (east) {
+        }
+        if (east) {
             let ux = c * ((f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho - 1.0);
-            let uy = c * (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux / c));
+            let uy = c * (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * max(1.0 + ux / c, 1.0e-3));
             lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(5u, 4u, 6u));
-        } else if (south) {
+        }
+        if (south) {
             let uy = c * (1.0 - (f[0] + f[1] + f[5] + 2.0 * (f[6] + f[7] + f[8])) / rho);
-            let ux = c * (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * (1.0 - uy / c));
+            let ux = c * (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * max(1.0 - uy / c, 1.0e-3));
             lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(2u, 3u, 4u));
-        } else if (north) {
+        }
+        if (north) {
             let uy = c * ((f[0] + f[1] + f[5] + 2.0 * (f[2] + f[3] + f[4])) / rho - 1.0);
-            let ux = c * (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * (1.0 + uy / c));
+            let ux = c * (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * max(1.0 + uy / c, 1.0e-3));
             lbm_zou_he(write, cell, rho, ux, uy, array<u32, 3>(6u, 7u, 8u));
         }
     }
@@ -388,7 +394,7 @@ fn lbm_macro(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let m = lbm_moment(write, cell);
-    if (m.x <= 0.0) {
+    if (!(m.x > 0.0)) {
         lbm_depth[cell] = 0.0;
         lbm_velocity[cell] = vec2<f32>(0.0, 0.0);
         lbm_zero(write, cell);

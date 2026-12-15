@@ -31,6 +31,7 @@ pub struct SWEGrid {
     pub wall_y: Vec<bool>,
     next_depth: Vec<f32>,
     next_velocity: Vec<Vec2>,
+    flux_scale: Vec<f32>,
 }
 
 impl SWEGrid {
@@ -47,6 +48,7 @@ impl SWEGrid {
             wall_y: vec![false; cells],
             next_depth: vec![0.0; cells],
             next_velocity: vec![Vec2::ZERO; cells],
+            flux_scale: vec![1.0; cells],
         }
     }
 
@@ -97,6 +99,96 @@ fn integrated_depth_scratch(grid: &mut SWEGrid) {
     if grid.next_depth.len() != grid.depth.len() {
         grid.next_depth = vec![0.0; grid.depth.len()];
     }
+    if grid.flux_scale.len() != grid.depth.len() {
+        grid.flux_scale = vec![1.0; grid.depth.len()];
+    }
+}
+
+fn face_fluxes(
+    grid: &SWEGrid,
+    x: usize,
+    y: usize,
+    scale: f32,
+    east_open: bool,
+    west_open: bool,
+    north_open: bool,
+    south_open: bool,
+) -> (f32, f32, f32, f32) {
+    let cell = grid.index(x, y);
+    let east = if east_open {
+        let face = grid.index(x + 1, y);
+        face_flux(grid.velocity[face].x, grid.depth[face], grid.depth[cell], scale)
+    } else {
+        0.0
+    };
+    let west = if west_open {
+        let face = grid.index(x - 1, y);
+        face_flux(grid.velocity[cell].x, grid.depth[cell], grid.depth[face], scale)
+    } else {
+        0.0
+    };
+    let north = if north_open {
+        let face = grid.index(x, y + 1);
+        face_flux(grid.velocity[face].y, grid.depth[face], grid.depth[cell], scale)
+    } else {
+        0.0
+    };
+    let south = if south_open {
+        let face = grid.index(x, y - 1);
+        face_flux(grid.velocity[cell].y, grid.depth[cell], grid.depth[face], scale)
+    } else {
+        0.0
+    };
+    (east, west, north, south)
+}
+
+fn outflow_scale(
+    fluxes: (f32, f32, f32, f32),
+    here: f32,
+    scale: f32,
+) -> f32 {
+    let (east, west, north, south) = fluxes;
+    let outflow = east.max(0.0) + (-west).max(0.0) + north.max(0.0) + (-south).max(0.0);
+    let demand = outflow * scale;
+    if demand > here {
+        here / demand.max(1.0e-6)
+    } else {
+        1.0
+    }
+}
+
+fn limit_fluxes(grid: &SWEGrid, x: usize, y: usize, fluxes: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    let cell = grid.index(x, y);
+    let (east, west, north, south) = fluxes;
+    let east = if east > 0.0 {
+        east * grid.flux_scale[cell]
+    } else if east < 0.0 {
+        east * grid.flux_scale[grid.index(x + 1, y)]
+    } else {
+        east
+    };
+    let west = if west > 0.0 {
+        west * grid.flux_scale[grid.index(x - 1, y)]
+    } else if west < 0.0 {
+        west * grid.flux_scale[cell]
+    } else {
+        west
+    };
+    let north = if north > 0.0 {
+        north * grid.flux_scale[cell]
+    } else if north < 0.0 {
+        north * grid.flux_scale[grid.index(x, y + 1)]
+    } else {
+        north
+    };
+    let south = if south > 0.0 {
+        south * grid.flux_scale[grid.index(x, y - 1)]
+    } else if south < 0.0 {
+        south * grid.flux_scale[cell]
+    } else {
+        south
+    };
+    (east, west, north, south)
 }
 
 pub fn swe_integrate_height(grid: &mut SWEGrid, rain: &[f32]) {
@@ -105,30 +197,33 @@ pub fn swe_integrate_height(grid: &mut SWEGrid, rain: &[f32]) {
     for y in 0..grid.height {
         for x in 0..grid.width {
             let cell = grid.index(x, y);
-            let east = if x + 1 < grid.width && !grid.wall_x[grid.index(x + 1, y)] {
-                let face = grid.index(x + 1, y);
-                face_flux(grid.velocity[face].x, grid.depth[face], grid.depth[cell], scale)
-            } else {
-                0.0
-            };
-            let west = if x > 0 && !grid.wall_x[cell] {
-                let face = grid.index(x - 1, y);
-                face_flux(grid.velocity[cell].x, grid.depth[cell], grid.depth[face], scale)
-            } else {
-                0.0
-            };
-            let north = if y + 1 < grid.height && !grid.wall_y[grid.index(x, y + 1)] {
-                let face = grid.index(x, y + 1);
-                face_flux(grid.velocity[face].y, grid.depth[face], grid.depth[cell], scale)
-            } else {
-                0.0
-            };
-            let south = if y > 0 && !grid.wall_y[cell] {
-                let face = grid.index(x, y - 1);
-                face_flux(grid.velocity[cell].y, grid.depth[cell], grid.depth[face], scale)
-            } else {
-                0.0
-            };
+            let fluxes = face_fluxes(
+                grid,
+                x,
+                y,
+                scale,
+                x + 1 < grid.width && !grid.wall_x[grid.index(x + 1, y)],
+                x > 0 && !grid.wall_x[cell],
+                y + 1 < grid.height && !grid.wall_y[grid.index(x, y + 1)],
+                y > 0 && !grid.wall_y[cell],
+            );
+            grid.flux_scale[cell] = outflow_scale(fluxes, grid.depth[cell], scale);
+        }
+    }
+    for y in 0..grid.height {
+        for x in 0..grid.width {
+            let cell = grid.index(x, y);
+            let fluxes = face_fluxes(
+                grid,
+                x,
+                y,
+                scale,
+                x + 1 < grid.width && !grid.wall_x[grid.index(x + 1, y)],
+                x > 0 && !grid.wall_x[cell],
+                y + 1 < grid.height && !grid.wall_y[grid.index(x, y + 1)],
+                y > 0 && !grid.wall_y[cell],
+            );
+            let (east, west, north, south) = limit_fluxes(grid, x, y, fluxes);
             grid.next_depth[cell] =
                 (grid.depth[cell] - scale * (east - west + north - south) + rain[cell]).max(0.0);
         }
@@ -238,9 +333,15 @@ pub fn swe_advect_velocity(grid: &mut SWEGrid) {
 
 pub fn swe_apply_bed_friction(grid: &mut SWEGrid) {
     let drag = grid.params.time_step * SWE_BED_FRICTION;
-    for cell in 0..grid.depth.len() {
-        let depth = grid.depth[cell];
-        grid.velocity[cell] *= depth / (depth + drag);
+    for y in 0..grid.height {
+        for x in 0..grid.width {
+            let cell = grid.index(x, y);
+            let here = grid.depth[cell];
+            let depth_u = 0.5 * (grid.depth[clamped(grid, x as i32 - 1, y as i32)] + here);
+            let depth_v = 0.5 * (grid.depth[clamped(grid, x as i32, y as i32 - 1)] + here);
+            grid.velocity[cell].x *= depth_u / (depth_u + drag);
+            grid.velocity[cell].y *= depth_v / (depth_v + drag);
+        }
     }
 }
 
@@ -502,10 +603,18 @@ pub fn swe_compact_particles(particles: &mut SWEParticles) {
 }
 
 pub fn swe_apply_wind(grid: &mut SWEGrid, stress_over_rho: Vec2, dt: f32) {
-    for cell in 0..grid.depth.len() {
-        if grid.depth[cell] > 1.0e-3 {
-            let gain = dt / grid.depth[cell].max(0.01);
-            grid.velocity[cell] += stress_over_rho * gain;
+    for y in 0..grid.height {
+        for x in 0..grid.width {
+            let cell = grid.index(x, y);
+            let here = grid.depth[cell];
+            let depth_u = 0.5 * (grid.depth[clamped(grid, x as i32 - 1, y as i32)] + here);
+            let depth_v = 0.5 * (grid.depth[clamped(grid, x as i32, y as i32 - 1)] + here);
+            if depth_u > 1.0e-3 {
+                grid.velocity[cell].x += stress_over_rho.x * (dt / depth_u.max(0.01));
+            }
+            if depth_v > 1.0e-3 {
+                grid.velocity[cell].y += stress_over_rho.y * (dt / depth_v.max(0.01));
+            }
         }
     }
 }
@@ -525,44 +634,46 @@ pub fn swe_step_with_particles(grid: &mut SWEGrid, particles: &mut SWEParticles,
     swe_advance_particles(grid, particles);
 }
 
+fn waterfall_face_open(
+    grid: &SWEGrid,
+    particles: &SWEParticles,
+    x: usize,
+    y: usize,
+) -> (bool, bool, bool, bool) {
+    let cell = grid.index(x, y);
+    (
+        x + 1 < grid.width
+            && !grid.wall_x[grid.index(x + 1, y)]
+            && !particles.waterfall_x[grid.index(x + 1, y)],
+        x > 0 && !grid.wall_x[cell] && !particles.waterfall_x[cell],
+        y + 1 < grid.height
+            && !grid.wall_y[grid.index(x, y + 1)]
+            && !particles.waterfall_y[grid.index(x, y + 1)],
+        y > 0 && !grid.wall_y[cell] && !particles.waterfall_y[cell],
+    )
+}
+
 fn swe_integrate_height_blocked(grid: &mut SWEGrid, rain: &[f32], particles: &SWEParticles) {
     let scale = grid.params.time_step / grid.params.texel;
     integrated_depth_scratch(grid);
     for y in 0..grid.height {
         for x in 0..grid.width {
             let cell = grid.index(x, y);
-            let east_open = x + 1 < grid.width
-                && !grid.wall_x[grid.index(x + 1, y)]
-                && !particles.waterfall_x[grid.index(x + 1, y)];
-            let west_open = x > 0 && !grid.wall_x[cell] && !particles.waterfall_x[cell];
-            let north_open = y + 1 < grid.height
-                && !grid.wall_y[grid.index(x, y + 1)]
-                && !particles.waterfall_y[grid.index(x, y + 1)];
-            let south_open = y > 0 && !grid.wall_y[cell] && !particles.waterfall_y[cell];
-            let east = if east_open {
-                let face = grid.index(x + 1, y);
-                face_flux(grid.velocity[face].x, grid.depth[face], grid.depth[cell], scale)
-            } else {
-                0.0
-            };
-            let west = if west_open {
-                let face = grid.index(x - 1, y);
-                face_flux(grid.velocity[cell].x, grid.depth[cell], grid.depth[face], scale)
-            } else {
-                0.0
-            };
-            let north = if north_open {
-                let face = grid.index(x, y + 1);
-                face_flux(grid.velocity[face].y, grid.depth[face], grid.depth[cell], scale)
-            } else {
-                0.0
-            };
-            let south = if south_open {
-                let face = grid.index(x, y - 1);
-                face_flux(grid.velocity[cell].y, grid.depth[cell], grid.depth[face], scale)
-            } else {
-                0.0
-            };
+            let (east_open, west_open, north_open, south_open) =
+                waterfall_face_open(grid, particles, x, y);
+            let fluxes =
+                face_fluxes(grid, x, y, scale, east_open, west_open, north_open, south_open);
+            grid.flux_scale[cell] = outflow_scale(fluxes, grid.depth[cell], scale);
+        }
+    }
+    for y in 0..grid.height {
+        for x in 0..grid.width {
+            let cell = grid.index(x, y);
+            let (east_open, west_open, north_open, south_open) =
+                waterfall_face_open(grid, particles, x, y);
+            let fluxes =
+                face_fluxes(grid, x, y, scale, east_open, west_open, north_open, south_open);
+            let (east, west, north, south) = limit_fluxes(grid, x, y, fluxes);
             grid.next_depth[cell] =
                 (grid.depth[cell] - scale * (east - west + north - south) + rain[cell]).max(0.0);
         }
@@ -795,6 +906,31 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_draining_through_four_faces_cannot_create_mass() {
+        let mut grid = SWEGrid::new(3, 3, SWEParams::default());
+        let center = grid.index(1, 1);
+        grid.depth[center] = 0.01;
+        let east_face = grid.index(2, 1);
+        let west_face = grid.index(1, 1);
+        let north_face = grid.index(1, 2);
+        let south_face = grid.index(1, 0);
+        grid.velocity[east_face] = vec2(1000.0, 0.0);
+        grid.velocity[west_face] = vec2(-1000.0, 0.0);
+        grid.velocity[north_face] = vec2(0.0, 1000.0);
+        grid.velocity[south_face] = vec2(0.0, -1000.0);
+        let rain = vec![0.0; 9];
+        let before = swe_total_volume(&grid);
+        swe_integrate_height(&mut grid, &rain);
+        let after = swe_total_volume(&grid);
+        assert!(
+            (after - before).abs() < 1.0e-6,
+            "a cell draining four ways must move its water, not multiply it: {before} -> {after}"
+        );
+        assert!(grid.depth.iter().all(|depth| *depth >= 0.0));
+        assert!(grid.depth[center] < 1.0e-6, "the film is fully drained");
+    }
+
+    #[test]
     fn wind_driven_films_stay_bounded() {
         let mut grid = SWEGrid::new(8, 8, SWEParams::default());
         grid.depth = vec![0.002; 64];
@@ -830,11 +966,11 @@ mod tests {
         assert!(height.contains("east - west + north - south"));
         let velocity = include_str!("../shaders/water/swe_velocity.wesl");
         assert!(velocity.contains("swe.gravity * swe.time_step / swe.texel"));
-        assert!(velocity.contains("swe.time_step / max(depth, 0.01)"));
+        assert!(velocity.contains("swe.time_step / max(depth_u, 0.01)"));
         assert!(velocity.contains("swe_sample_u(u_back)"));
         assert!(velocity.contains("swe_sample_v(v_back)"));
         assert!(height.contains("min(abs(velocity), 1.0 / scale)"));
-        assert!(velocity.contains("depth / (depth + swe.time_step * SWE_BED_FRICTION)"));
+        assert!(velocity.contains("depth_u / (depth_u + swe.time_step * SWE_BED_FRICTION)"));
         assert!(velocity.contains("SWE_CFL_NUMBER * swe.texel / swe.time_step"));
         assert!(height.contains("swe_wf_x[cell + 1u] == 0u"));
         assert!(height.contains("swe_wf_y[cell] == 0u"));

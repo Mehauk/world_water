@@ -887,10 +887,10 @@ mod tests {
         ] {
             assert!(source.contains(face), "{face} missing");
         }
-        assert!(source.contains("c * (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * (1.0 - ux / c))"));
-        assert!(source.contains("c * (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * (1.0 + ux / c))"));
-        assert!(source.contains("c * (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * (1.0 - uy / c))"));
-        assert!(source.contains("c * (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * (1.0 + uy / c))"));
+        assert!(source.contains("c * (2.0 * (f[4] - f[6]) + f[3] - f[7]) / (rho * max(1.0 - ux / c, 1.0e-3))"));
+        assert!(source.contains("c * (2.0 * (f[2] - f[8]) + f[3] - f[7]) / (rho * max(1.0 + ux / c, 1.0e-3))"));
+        assert!(source.contains("c * (2.0 * (f[6] - f[8]) + f[1] - f[5]) / (rho * max(1.0 - uy / c, 1.0e-3))"));
+        assert!(source.contains("c * (2.0 * (f[2] - f[4]) + f[1] - f[5]) / (rho * max(1.0 + uy / c, 1.0e-3))"));
         assert!(!source.contains("(c * c)"));
     }
 }
