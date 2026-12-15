@@ -22,6 +22,7 @@ include!("generated_shaders.rs");
 pub use bodies::flow_edit::{FlowBrush, FlowEdit, FlowEditLayer, FlowGrid, FlowSpline};
 pub use bodies::lbm_bake::*;
 pub use bodies::vt::*;
+pub use bodies::vt_atlas::{VtAtlasConfig, VtFrameParams, WaterVtAtlas};
 pub use bodies::{
     BodyOverrideChannels, LocalReflectionSphere, MAX_WATER_BODY_MATERIALS, OceanExclusionZone,
     WaterBodies, WaterBody, WaterBodyId, WaterBodyKind, WaterBodyMaterial, WaveSpectrumWeights,
@@ -82,7 +83,15 @@ impl Plugin for WaterKitPlugin {
             .add_plugins(render::surface_wave::SurfaceWaveGpuPlugin)
             .add_plugins(render::foam_trail::FoamTrailGpuPlugin)
             .add_plugins(render::swe::SweGpuPlugin)
-            .add_systems(Update, sync_dynamic_params_for::<WaterMaterial>);
+            .add_systems(
+                Update,
+                (
+                    render::bind_water_placeholders,
+                    render::sync_water_body_materials,
+                    sync_dynamic_params_for::<WaterMaterial>,
+                )
+                    .chain(),
+            );
     }
 }
 

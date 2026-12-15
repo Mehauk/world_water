@@ -42,10 +42,10 @@ const DETAIL_FAST_FADE_NEAR: f32 = 40.0;
 const DETAIL_FAST_FADE_FAR: f32 = 120.0;
 const DETAIL_SLOW_FADE_NEAR: f32 = 70.0;
 const DETAIL_SLOW_FADE_FAR: f32 = 260.0;
+const DETAIL_FLOW_LOOP: f32 = 16.0;
+const DETAIL_FLOW_GAIN: f32 = 0.8;
 
-fn detail_slope(p: vec2<f32>, time: f32, distance: f32) -> vec2<f32> {
-    let scrolled = p * detail.detail_scale + detail_flow(p, time);
-    let travel = detail.drift * time;
+fn detail_octaves(scrolled: vec2<f32>, travel: vec2<f32>, distance: f32) -> vec2<f32> {
     let ratio = max(detail.layer_ratio, 1.01);
     let finer = ratio * ratio;
     let slow = noise_gradient(scrolled - travel * 2.0, detail.gradient_step) * detail.blend_a;
@@ -55,6 +55,17 @@ fn detail_slope(p: vec2<f32>, time: f32, distance: f32) -> vec2<f32> {
     let fine_fade = 1.0 - smoothstep(DETAIL_FINE_FADE_NEAR, DETAIL_FINE_FADE_FAR, distance);
     let slow_fade = 1.0 - smoothstep(DETAIL_SLOW_FADE_NEAR, DETAIL_SLOW_FADE_FAR, distance);
     return slow * slow_fade + fast * fast_fade + fine * fine_fade;
+}
+
+fn detail_slope(p: vec2<f32>, time: f32, distance: f32, flow: vec2<f32>) -> vec2<f32> {
+    let scrolled = p * detail.detail_scale + detail_flow(p, time);
+    let speed = detail.drift + flow * detail.detail_scale * DETAIL_FLOW_GAIN;
+    let cycle = time / DETAIL_FLOW_LOOP;
+    let phase = abs(fract(cycle) * 2.0 - 1.0);
+    let lead = detail_octaves(scrolled, speed * (fract(cycle + 0.5) * DETAIL_FLOW_LOOP), distance);
+    let trail = detail_octaves(scrolled, speed * (fract(cycle) * DETAIL_FLOW_LOOP), distance);
+    let energy = sqrt(phase * phase + (1.0 - phase) * (1.0 - phase));
+    return mix(trail, lead, phase) / energy;
 }
 
 fn detail_foam(slope: vec2<f32>) -> f32 {

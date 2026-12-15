@@ -18,12 +18,14 @@ import package::shaders::water::foam_grid::foam_advected_at;
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
 };
+import package::shaders::water::material_data::{WaterBodyMaterial, water_body_material, water_body_reflection_enabled, water_body_reflection_sphere};
 import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::swe_grid::swe_foam_at;
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
 import package::shaders::water::types::{WaterContext, water};
+import package::shaders::water::vt::{vt_bound_body_id, vt_bound_flow, vt_bound_height, vt_live};
 import package::shaders::water::wake::wake_effects;
 import package::shaders::water::wave_grid::wave_grid_slope;
 
@@ -51,9 +53,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     ctx.p = pbr_input.world_position.xyz;
     let flood = flood_depth_at(ctx.p.xz);
     let ocean_body = water.ocean_body > 0.5;
+    let body_id = vt_bound_body_id(water.body_id, ctx.p.xz);
+    let body_material = water_body_material(body_id);
+    let ocean_waves = select(0.0, 1.0, body_id == 0u);
+    var surface_level = water.water_height;
+    if (!ocean_body && vt_live(ctx.p.xz)) {
+        surface_level = water.water_height + (vt_bound_height(ctx.p.xz) - water.body_level);
+    }
     var open_coast: bool = false;
     @if(WATER_COAST) {
-        open_coast = ocean_body && terrain_spill_at(ctx.p.xz) <= water.water_height + coast.swash_reach;
+        open_coast = ocean_body && terrain_spill_at(ctx.p.xz) <= surface_level + coast.swash_reach;
         if (ocean_body && !open_coast && flood <= 0.0) {
             discard;
         }
@@ -72,7 +81,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var wake_damp: f32 = 1.0;
     @if(WATER_COAST) {
         let coast_ground = terrain_height_at(ctx.p.xz);
-        let coast_depth = max(max(water.water_height - coast_ground, 0.0), flood);
+        let coast_depth = max(max(surface_level - coast_ground, 0.0), flood);
         geo_depth = max(ctx.p.y - coast_ground, 0.0);
         wake_damp = coast_vert_damp(coast_depth);
         if (open_coast) {
@@ -82,7 +91,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
     }
     if (!ocean_body) {
-        edge_fade = flood_fade(max(flood, max(water.water_height - terrain_height_at(ctx.p.xz), 0.0)));
+        edge_fade = flood_fade(max(flood, max(surface_level - terrain_height_at(ctx.p.xz), 0.0)));
     }
 
     ctx.detail = vec2<f32>(0.0);
@@ -90,14 +99,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     ctx.slope = vec2<f32>(0.0);
     ctx.fft_foam = 0.0;
     @if(WATER_DETAIL) {
-        ctx.detail = detail_slope(ctx.p.xz, water.time, length(ctx.p - view.world_position));
+        ctx.detail = detail_slope(ctx.p.xz, water.time, length(ctx.p - view.world_position), vt_bound_flow(ctx.p.xz));
         ctx.slope = ctx.detail * detail.normal_gain;
     }
     @if(WATER_FFT) {
         let fft_s = fft_surface(in.uv, water.time);
         ctx.detail = ctx.detail * fft_s.w;
-        ctx.slope = ctx.slope + fft_s.xy;
-        ctx.fft_foam = fft_s.z;
+        ctx.slope = ctx.slope + fft_s.xy * body_material.waves.fft;
+        ctx.fft_foam = fft_s.z * body_material.waves.fft;
     }
     @if(WATER_RIPPLES) {
         ctx.ripple = ripple_slope(ctx.p.xz, water.time);
@@ -105,7 +114,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     ctx.slope = ctx.slope + wave_grid_slope(ctx.p.xz);
     let wake = wake_effects(ctx.p.xz, water.time);
-    ctx.slope = ctx.slope + wake.yz * wake_damp;
+    ctx.slope = ctx.slope + wake.yz * wake_damp * ocean_waves;
     @if(WATER_COAST) {
         ctx.slope = ctx.slope + coast_lap.slope;
     }
@@ -282,7 +291,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     @if(WATER_OPTICS) {
         if (front) {
-            let crest_height = max(ctx.p.y - water.water_height, 0.0);
+            let crest_height = max(ctx.p.y - surface_level, 0.0);
             let crest_thickness = smoothstep(0.0, 0.65, crest_height) * (0.4 + 0.6 * clamp(swell_tilt * 2.5, 0.0, 1.0));
             let sss_dir = normalize(water.optics.sun_direction + pbr_input.N * 0.45);
             let forward_sss = pow(max(dot(-pbr_input.V, sss_dir), 0.0), 4.0);
@@ -291,7 +300,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
 
     if (front) {
-        let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);
+        let eye = reflection_eye(view.world_position, ctx.p, pbr_input.V, water_body_reflection_sphere(body_material, water.reflection_sphere), water_body_reflection_enabled(body_material, water.reflection_sphere_on));
+        let sky = sky_reflection(eye, pbr_input.N, water.optics);
         var mirror = sky * WATER_SKY_GAIN;
         @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {
             let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);

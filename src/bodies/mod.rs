@@ -8,6 +8,7 @@ pub mod bake;
 pub mod flow_edit;
 pub mod lbm_bake;
 pub mod vt;
+pub mod vt_atlas;
 
 pub const MAX_WATER_BODY_MATERIALS: usize = 256;
 
@@ -358,9 +359,13 @@ mod tests {
     }
 
     #[test]
-    fn material_size_is_multiple_of_sixteen() {
+    fn material_size_is_multiple_of_thirty_two() {
         let size = WaterBodyMaterial::min_size();
-        assert_eq!(size.get() % 16, 0, "material stride must be 16-byte aligned");
+        assert_eq!(
+            size.get() % 32,
+            0,
+            "the table packs entries at 32 bytes, so an entry may not grow there"
+        );
     }
 
     #[test]

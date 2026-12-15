@@ -40,3 +40,11 @@ fn water_body_material(id: u32) -> WaterBodyMaterial {
 fn water_body_reflection_active(material: WaterBodyMaterial) -> bool {
     return material.reflection_sphere.w > 0.0;
 }
+
+fn water_body_reflection_sphere(material: WaterBodyMaterial, fallback: vec4<f32>) -> vec4<f32> {
+    return select(fallback, material.reflection_sphere, water_body_reflection_active(material));
+}
+
+fn water_body_reflection_enabled(material: WaterBodyMaterial, fallback: f32) -> f32 {
+    return select(fallback, 1.0, water_body_reflection_active(material));
+}

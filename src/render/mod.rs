@@ -10,7 +10,8 @@ use bevy::{
     prelude::*,
     render::{
         RenderApp, extract_component::ExtractComponent,
-        render_resource::{AsBindGroup, BindGroupLayoutDescriptor, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat},
+        render_resource::{AsBindGroup, BindGroupLayoutDescriptor, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat, encase::DynamicStorageBuffer},
+        storage::ShaderBuffer,
     },
     shader::{Shader, ShaderDefVal, ShaderRef},
 };
@@ -25,6 +26,9 @@ use bevy_shader_kit::{
     PostProcessEffect, ShaderBlueprint, ShaderHook, ShaderSlot, source_blueprint_in,
 };
 
+use crate::bodies::vt::vt_tile_world_size;
+use crate::bodies::vt_atlas::VtFrameParams;
+use crate::bodies::{WaterBodies, WaterBodyMaterial};
 use crate::ocean::SeaState;
 use crate::ocean::quality::WaterQualityConfig;
 use crate::ocean::fft::{
@@ -209,6 +213,8 @@ pub struct WaterParams {
     pub reflection_sphere_on: f32,
     pub ocean_body: f32,
     pub ssr_steps: f32,
+    pub body_id: f32,
+    pub body_level: f32,
     pub reflection_sphere: Vec4,
 }
 
@@ -228,6 +234,8 @@ impl Default for WaterParams {
             reflection_sphere_on: 0.0,
             ocean_body: 0.0,
             ssr_steps: 16.0,
+            body_id: 0.0,
+            body_level: 0.0,
             reflection_sphere: Vec4::ZERO,
         }
     }
@@ -595,6 +603,20 @@ pub struct WaterMaterialExt {
     pub swe_foam: Handle<Image>,
     #[uniform(127)]
     pub swe_field: swe::SweFieldUniform,
+    #[uniform(128)]
+    pub vt_frame: VtFrameParams,
+    #[texture(129, sample_type = "float", filterable = false)]
+    pub vt_table: Handle<Image>,
+    #[texture(130, sample_type = "float", filterable = false)]
+    pub vt_height_pool: Handle<Image>,
+    #[texture(131, sample_type = "float", filterable = false)]
+    pub vt_flow_pool: Handle<Image>,
+    #[texture(132, sample_type = "float", filterable = false)]
+    pub vt_distance_pool: Handle<Image>,
+    #[texture(133, sample_type = "float", filterable = false)]
+    pub vt_material_pool: Handle<Image>,
+    #[storage(136, read_only)]
+    pub body_materials: Handle<ShaderBuffer>,
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
@@ -638,6 +660,13 @@ impl Default for WaterMaterialExt {
             swe_depth: default(),
             swe_foam: default(),
             swe_field: default(),
+            vt_frame: default(),
+            vt_table: default(),
+            vt_height_pool: default(),
+            vt_flow_pool: default(),
+            vt_distance_pool: default(),
+            vt_material_pool: default(),
+            body_materials: default(),
             foam: true,
             optics: true,
             ripples: true,
@@ -873,7 +902,7 @@ const WATER_SHADER_SOURCE: &str = include_str!("../shaders/water/water.wesl");
 const WATER_SLOTS: [ShaderSlot; 13] = [
     ShaderSlot {
         hook: ShaderHook::SurfaceDetail,
-        default: "    @if(WATER_DETAIL) {\n        ctx.detail = detail_slope(ctx.p.xz, water.time, length(ctx.p - view.world_position));\n        ctx.slope = ctx.detail * detail.normal_gain;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(in.uv, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy;\n        ctx.fft_foam = fft_s.z;\n    }\n",
+        default: "    @if(WATER_DETAIL) {\n        ctx.detail = detail_slope(ctx.p.xz, water.time, length(ctx.p - view.world_position), vt_bound_flow(ctx.p.xz));\n        ctx.slope = ctx.detail * detail.normal_gain;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(in.uv, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy * body_material.waves.fft;\n        ctx.fft_foam = fft_s.z * body_material.waves.fft;\n    }\n",
         locator: None,
     },
     ShaderSlot {
@@ -923,7 +952,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::PostLighting,
-        default: "    if (front) {\n        let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);\n        var mirror = sky * WATER_SKY_GAIN;\n        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {\n            let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);\n            mirror = mix(mirror, ssr.rgb, ssr.a);\n        }\n        let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);\n        out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);\n    }\n",
+        default: "    if (front) {\n        let eye = reflection_eye(view.world_position, ctx.p, pbr_input.V, water_body_reflection_sphere(body_material, water.reflection_sphere), water_body_reflection_enabled(body_material, water.reflection_sphere_on));\n        let sky = sky_reflection(eye, pbr_input.N, water.optics);\n        var mirror = sky * WATER_SKY_GAIN;\n        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {\n            let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);\n            mirror = mix(mirror, ssr.rgb, ssr.a);\n        }\n        let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);\n        out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);\n    }\n",
         locator: None,
     },
     ShaderSlot {
@@ -1076,6 +1105,132 @@ pub(crate) fn setup_water_surface(
     }
 }
 
+#[derive(Default)]
+pub struct WaterPlaceholders {
+    pub frame: VtFrameParams,
+    pub vat: Handle<Image>,
+    pub height_pool: Handle<Image>,
+    pub flow_pool: Handle<Image>,
+    pub distance_pool: Handle<Image>,
+    pub material_pool: Handle<Image>,
+    pub body_sdf: Handle<Image>,
+    pub swell_stack: Handle<Image>,
+}
+
+fn vt_placeholder_image(images: &mut Assets<Image>, format: TextureFormat) -> Handle<Image> {
+    let channels = match format {
+        TextureFormat::R32Float => 1,
+        TextureFormat::Rg32Float => 2,
+        _ => 4,
+    };
+    images.add(Image::new(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![0u8; channels * 4],
+        format,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    ))
+}
+
+pub fn create_water_placeholders(images: &mut Assets<Image>) -> WaterPlaceholders {
+    WaterPlaceholders {
+        frame: VtFrameParams {
+            world_min: IVec2::ZERO,
+            span: 1,
+            tile_world_size: vt_tile_world_size(0),
+            pad0: 0,
+            lod1_world_size: vt_tile_world_size(1),
+        },
+        vat: vt_placeholder_image(images, TextureFormat::Rgba32Float),
+        height_pool: vt_placeholder_image(images, TextureFormat::R32Float),
+        flow_pool: vt_placeholder_image(images, TextureFormat::Rg32Float),
+        distance_pool: vt_placeholder_image(images, TextureFormat::R32Float),
+        material_pool: vt_placeholder_image(images, TextureFormat::Rg32Float),
+        body_sdf: empty_sdf_image(images),
+        swell_stack: images.add(fft_placeholder_image()),
+    }
+}
+
+pub(crate) fn bind_water_placeholders(
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<WaterMaterial>>,
+    mut placeholders: Local<Option<WaterPlaceholders>>,
+) {
+    let holder = placeholders.get_or_insert_with(|| create_water_placeholders(&mut images));
+    for (_, material) in materials.iter_mut() {
+        let extension = &mut material.extension;
+        if extension.vt_table == Handle::default() {
+            extension.vt_frame = holder.frame;
+            extension.vt_table = holder.vat.clone();
+            extension.vt_height_pool = holder.height_pool.clone();
+            extension.vt_flow_pool = holder.flow_pool.clone();
+            extension.vt_distance_pool = holder.distance_pool.clone();
+            extension.vt_material_pool = holder.material_pool.clone();
+        }
+        if extension.body_sdf == Handle::default() {
+            extension.body_sdf = holder.body_sdf.clone();
+        }
+        if extension.swell_displacement == Handle::default() {
+            extension.swell_displacement = holder.swell_stack.clone();
+            extension.swell_derivatives = holder.swell_stack.clone();
+            extension.chop_displacement = holder.swell_stack.clone();
+            extension.chop_derivatives = holder.swell_stack.clone();
+        }
+    }
+}
+
+pub fn encode_water_body_materials(slots: &[WaterBodyMaterial]) -> Vec<u8> {
+    let mut buffer = DynamicStorageBuffer::new_with_alignment(Vec::new(), 32);
+    for slot in slots {
+        buffer
+            .write(slot)
+            .expect("a body material table always encodes");
+    }
+    buffer.into_inner()
+}
+
+pub(crate) fn sync_water_body_materials(
+    bodies: Option<Res<WaterBodies>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut materials: ResMut<Assets<WaterMaterial>>,
+    mut table: Local<Option<(Handle<ShaderBuffer>, Vec<u8>)>>,
+) {
+    let slots = match bodies.as_deref() {
+        Some(bodies) => bodies.material_slots(),
+        None => vec![WaterBodyMaterial::default()],
+    };
+    let bytes = encode_water_body_materials(&slots);
+    let handle = match table.as_mut() {
+        Some((handle, cached)) => {
+            if *cached != bytes {
+                if let Some(mut buffer) = buffers.get_mut(&*handle) {
+                    buffer.clear();
+                    buffer.extend_from_slice(&bytes);
+                }
+                *cached = bytes;
+            }
+            handle.clone()
+        }
+        None => {
+            let handle = buffers.add(ShaderBuffer::new(
+                bytes.clone(),
+                RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+            ));
+            *table = Some((handle.clone(), bytes));
+            handle
+        }
+    };
+    for (_, material) in materials.iter_mut() {
+        if material.extension.body_materials != handle {
+            material.extension.body_materials = handle.clone();
+        }
+    }
+}
+
 pub(crate) fn sync_water_params(
     time: Res<Time>,
     sea_state: Res<SeaState>,
@@ -1158,8 +1313,12 @@ mod tests {
         let water = include_str!("../shaders/water/water.wesl");
         assert!(
             water.contains(
-                "sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics)"
+                "water_body_reflection_sphere(body_material, water.reflection_sphere)"
             ),
+            "water.wesl must take the reflection sphere from the body material table"
+        );
+        assert!(
+            water.contains("sky_reflection(eye, pbr_input.N, water.optics)"),
             "water.wesl must route the reflection through the sphere-corrected eye"
         );
     }
@@ -1211,9 +1370,30 @@ mod tests {
 
     #[test]
     fn params_uniform_embeds_the_shared_optics() {
-        assert_eq!(WaterParams::min_size().get(), 192);
+        assert_eq!(WaterParams::min_size().get(), 208);
         let source = include_str!("../shaders/water/types.wesl");
         assert!(source.contains("optics: WaterOptics,"));
+    }
+
+    #[test]
+    fn the_body_material_table_strides_by_its_entry() {
+        let mut slots = vec![WaterBodyMaterial::default(); 3];
+        slots[2].waves.gerstner = 0.25;
+        slots[2].reflection_sphere = Vec4::new(1.0, 2.0, 3.0, 4.0);
+        let bytes = encode_water_body_materials(&slots);
+        let stride = WaterBodyMaterial::min_size().get() as usize;
+        assert_eq!(bytes.len(), stride * 3);
+        let field = |slot: usize, index: usize| {
+            let start = slot * stride + index * 4;
+            f32::from_le_bytes(bytes[start..start + 4].try_into().unwrap())
+        };
+        assert_eq!(field(2, 0), 0.25, "the first field lands in its own slot");
+        assert_eq!(
+            field(2, stride / 4 - 1),
+            4.0,
+            "the reflection sphere's radius closes the entry"
+        );
+        assert_eq!(field(0, 0), 1.0, "an untouched slot keeps the ocean weights");
     }
 
     #[test]
@@ -1571,7 +1751,7 @@ mod tests {
     fn params_carry_the_refraction_strength() {
         let source = include_str!("../shaders/water/types.wesl");
         assert!(source.contains("refraction: f32,"));
-        assert_eq!(WaterParams::min_size().get(), 192);
+        assert_eq!(WaterParams::min_size().get(), 208);
     }
 
     #[test]
@@ -1754,6 +1934,43 @@ mod tests {
         let sea = app.world().resource::<SeaState>();
         assert!(!sea.tides_enabled);
         assert_eq!(sea.sea_level, sea.base_level);
+    }
+
+    #[test]
+    fn an_unset_binding_gets_a_placeholder_of_its_own_dimension() {
+        let mut materials = Assets::<WaterMaterial>::default();
+        let handle = materials.add(WaterMaterial::default());
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(materials)
+            .insert_resource(Assets::<Image>::default())
+            .add_systems(Update, bind_water_placeholders);
+        app.update();
+
+        let world = app.world();
+        let extension = &world
+            .resource::<Assets<WaterMaterial>>()
+            .get(&handle)
+            .unwrap()
+            .extension;
+        let images = world.resource::<Assets<Image>>();
+        assert_eq!(
+            images
+                .get(&extension.body_sdf)
+                .expect("the hull field placeholder exists")
+                .texture_descriptor
+                .dimension,
+            TextureDimension::D3,
+            "binding 104 is a volume, so bevy's flat fallback image is rejected by wgpu"
+        );
+        let swell = images
+            .get(&extension.swell_displacement)
+            .expect("the swell placeholder exists");
+        assert!(
+            swell.texture_descriptor.size.depth_or_array_layers > 1,
+            "the swell bindings are arrays, so a single-layer view is rejected by wgpu"
+        );
+        assert_ne!(extension.vt_table, Handle::default());
     }
 
     #[test]

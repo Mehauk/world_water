@@ -355,19 +355,29 @@ fn tile_key(world: IVec2) -> i64 {
 pub struct SecondaryPageTable {
     baked: Vec<VatEntry>,
     grid: u32,
+    origin: IVec2,
     runtime: HashMap<i64, VatEntry>,
     pub blend_band: u32,
 }
 
 impl SecondaryPageTable {
     pub fn new(baked: Vec<VatEntry>) -> Self {
+        Self::with_origin(baked, IVec2::ZERO)
+    }
+
+    pub fn with_origin(baked: Vec<VatEntry>, origin: IVec2) -> Self {
         let grid = (baked.len() as f32).sqrt().round() as u32;
         Self {
             baked,
             grid,
+            origin,
             runtime: HashMap::new(),
             blend_band: 1,
         }
+    }
+
+    pub fn origin(&self) -> IVec2 {
+        self.origin
     }
 
     pub fn publish(&mut self, world: IVec2, entry: VatEntry) {
@@ -393,8 +403,9 @@ impl SecondaryPageTable {
         if self.baked.is_empty() || self.grid == 0 {
             return VatEntry::EMPTY;
         }
-        let x = world.x.rem_euclid(self.grid as i32) as usize;
-        let y = world.y.rem_euclid(self.grid as i32) as usize;
+        let local = world - self.origin;
+        let x = local.x.rem_euclid(self.grid as i32) as usize;
+        let y = local.y.rem_euclid(self.grid as i32) as usize;
         self.baked[y * self.grid as usize + x]
     }
 

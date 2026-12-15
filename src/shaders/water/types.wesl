@@ -14,6 +14,8 @@ struct WaterParams {
     reflection_sphere_on: f32,
     ocean_body: f32,
     ssr_steps: f32,
+    body_id: f32,
+    body_level: f32,
     reflection_sphere: vec4<f32>,
 }
 

@@ -9,6 +9,24 @@ struct VtFrame {
     lod1_world_size: f32,
 }
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(128)
+var<uniform> vt_frame: VtFrame;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(129)
+var vt_table: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(130)
+var vt_height_pool: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(131)
+var vt_flow_pool: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(132)
+var vt_distance_pool: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(133)
+var vt_material_pool: texture_2d<f32>;
+
 fn vt_is_live(vat_texel: vec4<f32>) -> bool {
     return vat_texel.w >= 1.0;
 }
@@ -107,4 +125,37 @@ fn vt_sample_material_id(vat: texture_2d<f32>, material_pool: texture_2d<f32>, f
         return 0u;
     }
     return u32(vt_nearest(material_pool, vt_pool_origin(entry), vt_tile_uv(frame, world, entry.z)).x + 0.5);
+}
+
+fn vt_live(world: vec2<f32>) -> bool {
+    return vt_is_live(vt_vat_at(vt_table, vt_frame, world));
+}
+
+fn vt_body_id(world: vec2<f32>) -> u32 {
+    return vt_sample_material_id(vt_table, vt_material_pool, vt_frame, world);
+}
+
+fn vt_bound_body_id(fallback: f32, world: vec2<f32>) -> u32 {
+    let paged = vt_body_id(world);
+    return select(u32(fallback + 0.5), paged, paged > 0u);
+}
+
+fn vt_bound_height(world: vec2<f32>) -> f32 {
+    return vt_sample_height(vt_table, vt_height_pool, vt_frame, world);
+}
+
+fn vt_bound_flow(world: vec2<f32>) -> vec2<f32> {
+    return vt_sample_flow(vt_table, vt_flow_pool, vt_frame, world);
+}
+
+fn vt_bound_distance(world: vec2<f32>) -> f32 {
+    return vt_sample_distance(vt_table, vt_distance_pool, vt_frame, world);
+}
+
+fn vt_bound_blend(world: vec2<f32>) -> f32 {
+    let entry = vt_vat_at(vt_table, vt_frame, world);
+    if (!vt_is_live(entry) || vt_is_flat(entry)) {
+        return 0.0;
+    }
+    return vt_nearest(vt_material_pool, vt_pool_origin(entry), vt_tile_uv(vt_frame, world, entry.z)).y;
 }
