@@ -207,7 +207,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         settings.optics.scattering,
         settings.optics.absorption,
         span,
-        min(settings.optics.sun_illuminance, vec3<f32>(1.0)) * downwelling,
+        settings.optics.sun_illuminance * downwelling,
         settings.optics.ambient_illuminance * downwelling,
         phase_value + shafts,
         0.0,
@@ -219,7 +219,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let fft_normal = normalize(vec3<f32>(-settings.fft_swell_slope.x, 1.0, -settings.fft_swell_slope.y));
     let surf_n = select(swell_normal(settings.swells, wet.xz, settings.time, 0.0), fft_normal, settings.fft_on > 0.5);
     let glint = pow(max(dot(reflect(-wet_ray, surf_n), settings.optics.sun_direction), 0.0), MENISCUS_GLOW_POWER);
-    let tint = settings.meniscus_color * (settings.optics.ambient_illuminance + min(settings.optics.sun_illuminance, vec3<f32>(1.0)) * (glint * MENISCUS_GLOW_GAIN));
+    let tint = settings.meniscus_color * (settings.optics.ambient_illuminance + settings.optics.sun_illuminance * (glint * MENISCUS_GLOW_GAIN));
     let color = mix(body, tint, band * MENISCUS_GAIN);
     return vec4<f32>(color, above.a);
 }

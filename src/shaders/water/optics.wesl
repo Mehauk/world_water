@@ -1,8 +1,20 @@
+import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
+import bevy_pbr::render::view_transformations::direction_world_to_view;
+import bevy_pbr::render::view_transformations::ndc_to_uv;
+import bevy_pbr::render::view_transformations::position_view_to_ndc;
+import bevy_pbr::render::view_transformations::position_world_to_view;
 import bevy_shader_kit::shaders::optics::fresnel::fresnel_schlick;
 import bevy_shader_kit::shaders::optics::refraction::snell_refract;
 import bevy_shader_kit::shaders::optics::scattering::{beer_lambert_in_scatter, schlick_phase};
 import bevy_shader_kit::shaders::sky::sky_eval::sky_radiance;
 import package::shaders::water::optics_types::WaterOptics;
+@if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE)
+import bevy_pbr::prepass::utils::prepass_depth;
+@if(VIEW_TRANSMISSION_TEXTURE)
+import bevy_pbr::render::mesh_view_bindings::view_transmission_texture;
+@if(VIEW_TRANSMISSION_TEXTURE)
+import bevy_pbr::render::mesh_view_bindings::view_transmission_sampler;
 
 const WATER_IOR: f32 = 1.333;
 const WATER_F0: f32 = 0.02;
@@ -31,7 +43,7 @@ fn water_volume_in_scatter(
         optics.scattering,
         optics.absorption,
         depth,
-        min(optics.sun_illuminance, vec3<f32>(1.0)),
+        optics.sun_illuminance,
         optics.ambient_illuminance + sky_downwelling(optics),
         phase_value,
         fresnel,
@@ -40,7 +52,7 @@ fn water_volume_in_scatter(
 
 fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
     let ray = reflect(-view_dir, normal);
-    let glow_tint = min(optics.sun_illuminance, vec3<f32>(1.0)) * SKY_GLOW_GAIN;
+    let glow_tint = optics.sun_illuminance * SKY_GLOW_GAIN;
     let sky = sky_radiance(
         ray,
         optics.sky_zenith,
@@ -80,7 +92,7 @@ fn water_internal_fresnel(ndv: f32, cos_t: f32, eta: f32) -> f32 {
 
 fn sky_window(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
     let ray = snell_refract(view_dir, normal, WATER_IOR);
-    let glow_tint = min(optics.sun_illuminance, vec3<f32>(1.0)) * SKY_GLOW_GAIN;
+    let glow_tint = optics.sun_illuminance * SKY_GLOW_GAIN;
     return sky_radiance(
         ray,
         optics.sky_zenith,
@@ -99,13 +111,96 @@ fn underwater_reflection(view_dir: vec3<f32>, normal: vec3<f32>, column: f32, op
         optics.scattering,
         optics.absorption,
         column,
-        min(optics.sun_illuminance, vec3<f32>(1.0)),
+        optics.sun_illuminance,
         optics.ambient_illuminance,
         phase_value,
         0.0,
     );
     let depth_shade = 0.5 + 0.5 * smoothstep(-1.0, 0.2, ray.y);
     let glint = pow(max(dot(ray, optics.sun_direction), 0.0), SKY_GLOW_POWER);
-    let sun = min(optics.sun_illuminance, vec3<f32>(1.0)) * (glint * SKY_GLOW_GAIN);
+    let sun = optics.sun_illuminance * (glint * SKY_GLOW_GAIN);
     return scatter * depth_shade + sun * depth_shade;
+}
+
+@if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {
+const SSR_MAX_DISTANCE: f32 = 60.0;
+const SSR_THICKNESS: f32 = 0.45;
+const SSR_EDGE_FADE: f32 = 0.05;
+const SSR_REFINE_STEPS: u32 = 4u;
+
+fn ssr_jitter(frag: vec2<f32>) -> f32 {
+    let seed = fract(dot(frag, vec2<f32>(51.0, 73.0)));
+    return fract(seed * 13.31);
+}
+
+fn ssr_surface_view_z(point: vec3<f32>) -> f32 {
+    let ndc = position_view_to_ndc(point);
+    let uv = ndc_to_uv(ndc.xy);
+    let coord = vec4<f32>(uv * view.viewport.zw + view.viewport.xy, ndc.z, 0.0);
+    return depth_ndc_to_view_z(prepass_depth(coord, 0u));
+}
+
+fn ssr_inside(point: vec3<f32>) -> bool {
+    let uv = ndc_to_uv(position_view_to_ndc(point).xy);
+    return uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0;
+}
+
+fn ssr_reflection(
+    frag: vec4<f32>,
+    world_pos: vec3<f32>,
+    normal: vec3<f32>,
+    view_dir: vec3<f32>,
+    roughness: f32,
+    steps: f32,
+) -> vec4<f32> {
+    if (steps <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let ray = normalize(direction_world_to_view(reflect(-view_dir, normal)));
+    if (ray.z >= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let start = position_world_to_view(world_pos);
+    let step_size = SSR_MAX_DISTANCE / steps;
+    var t = ssr_jitter(frag.xy) * step_size;
+    var hit_uv: vec2<f32> = vec2<f32>(-1.0);
+    var hit_t: f32 = 0.0;
+    let count = u32(steps);
+    for (var i: u32 = 0u; i < count; i = i + 1u) {
+        let prev = t;
+        t = t + step_size;
+        let point = start + ray * t;
+        if (!ssr_inside(point)) {
+            break;
+        }
+        let surface_view_z = ssr_surface_view_z(point);
+        if (point.z < surface_view_z) {
+            if (surface_view_z - point.z > SSR_THICKNESS + roughness * 3.0) {
+                break;
+            }
+            var lo = prev;
+            var hi = t;
+            for (var r: u32 = 0u; r < SSR_REFINE_STEPS; r = r + 1u) {
+                let mid = 0.5 * (lo + hi);
+                let mid_point = start + ray * mid;
+                if (mid_point.z < ssr_surface_view_z(mid_point)) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            hit_t = hi;
+            hit_uv = ndc_to_uv(position_view_to_ndc(start + ray * hi).xy);
+            break;
+        }
+    }
+    if (hit_uv.x < 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let edge = smoothstep(0.0, SSR_EDGE_FADE, hit_uv.x) * smoothstep(0.0, SSR_EDGE_FADE, 1.0 - hit_uv.x)
+        * smoothstep(0.0, SSR_EDGE_FADE, hit_uv.y) * smoothstep(0.0, SSR_EDGE_FADE, 1.0 - hit_uv.y);
+    let confidence = edge * clamp(1.0 - hit_t / SSR_MAX_DISTANCE, 0.0, 1.0);
+    let color = textureSampleLevel(view_transmission_texture, view_transmission_sampler, hit_uv, 0.0).rgb;
+    return vec4<f32>(color, confidence);
+}
 }

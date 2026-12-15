@@ -3,23 +3,23 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};
 import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
-import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
+import bevy_pbr::render::view_transformations::{depth_ndc_to_view_z, frag_coord_to_uv};
 import bevy_pbr::prepass::utils::prepass_depth;
 import bevy_shader_kit::shaders::math::falloff::view_distance_fade;
 import bevy_shader_kit::shaders::math::normal::tilt_normal;
 import bevy_shader_kit::shaders::sdf::volume::volume_sample_world;
 import package::shaders::water::body::{body_sdf, body_volume};
-import package::shaders::water::caustics::{caustic_gain, caustic_pattern};
+import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
 import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_wave};
 import package::shaders::water::detail::{detail, detail_foam, detail_slope};
-import package::shaders::water::dye::{depth_blend, depth_tint, transmitted_tint};
+import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
 };
-import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
-import package::shaders::water::refract::{refracted_probe, refracted_uv};
+import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
+import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
 import package::shaders::water::types::{WaterContext, water};
@@ -33,6 +33,7 @@ const WATER_CONE_RIM_WIDTH: f32 = 0.1;
 const WATER_CONE_FACET: f32 = 0.35;
 const WATER_SKY_GAIN: f32 = 1.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
+const WATER_SSS_GAIN: f32 = 0.5;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -108,26 +109,36 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     pbr_input.N = tilt_normal(pbr_input.N, facing_slope);
 
     ctx.depth = water.optics.max_depth;
-    var bed_column: f32 = water.optics.max_depth;
+    var optical_depth: f32 = water.optics.max_depth;
+    var vertical_depth: f32 = water.optics.max_depth;
+    var bed_world: vec3<f32> = ctx.p;
+    var bed_uv: vec2<f32> = frag_coord_to_uv(in.position.xy);
+    var bed_disp: vec2<f32> = vec2<f32>(0.0);
     @if(DEPTH_PREPASS) {
         let surface_view_z = depth_ndc_to_view_z(in.position.z);
+        var probe = in.position;
         @if(WATER_REFRACT) {
             var refraction_strength: f32 = water.refraction * edge_fade;
             @if(WATER_COAST) {
                 refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);
             }
-            let probe = refracted_probe(in.position, refracted_uv(ctx.slope, refraction_strength, surface_view_z));
-            var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));
-            if (surface_view_z < behind_view_z) {
-                behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));
-            }
-            bed_column = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);
+            let disp = refracted_uv(ctx.slope, refraction_strength, surface_view_z);
+            bed_disp = uv_offset(disp);
+            probe = refracted_probe(in.position, disp);
         }
-        @if(!WATER_REFRACT) {
-            let behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));
-            bed_column = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);
+        var bed_ndc = prepass_depth(probe, 0u);
+        var behind_view_z = depth_ndc_to_view_z(bed_ndc);
+        if (surface_view_z < behind_view_z) {
+            probe = in.position;
+            bed_disp = vec2<f32>(0.0);
+            bed_ndc = prepass_depth(in.position, 0u);
+            behind_view_z = depth_ndc_to_view_z(bed_ndc);
         }
-        ctx.depth = select(max(-surface_view_z, 0.0), bed_column, front);
+        bed_uv = frag_coord_to_uv(probe.xy);
+        bed_world = bed_world_position(probe, bed_ndc);
+        optical_depth = clamp(distance(ctx.p, bed_world), 0.0, water.optics.max_depth);
+        vertical_depth = clamp(min(ctx.p.y - bed_world.y, geo_depth), 0.0, water.optics.max_depth);
+        ctx.depth = select(max(-surface_view_z, 0.0), optical_depth, front);
     }
     @if(WATER_COAST) {
         edge_fade = edge_fade * smoothstep(0.0, coast_feather, geo_depth);
@@ -156,11 +167,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     pbr_input.material.thickness = select(mix(0.25, 0.05, tir) * edge_fade, min(ctx.depth * 0.25, 0.35) * edge_fade, front);
 
+    var seabed: vec3<f32> = vec3<f32>(0.0);
+    @if(VIEW_TRANSMISSION_TEXTURE) {
+        if (front) {
+            seabed = refracted_scene(bed_uv, bed_disp);
+        }
+    }
+
     ctx.blend = 0.0;
     ctx.tint = 0.0;
     ctx.foam = 0.0;
     var dye_veil: vec3<f32> = vec3<f32>(1.0);
-    var caustic_veil: f32 = 0.0;
+    var caustic_veil: vec3<f32> = vec3<f32>(0.0);
     @if(WATER_DYE || WATER_CAUSTICS) {
         ctx.blend = depth_blend(ctx.depth);
     }
@@ -172,14 +190,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     pbr_input.material.reflectance = pbr_input.material.reflectance * edge_fade;
     @if(WATER_COAST) {
-        let gloss_fade = smoothstep(0.0, 0.04, min(bed_column, geo_depth));
+        let gloss_fade = smoothstep(0.0, 0.04, vertical_depth);
         pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness + 0.25 * (1.0 - gloss_fade), 0.0, 1.0);
     }
 
     @if(WATER_FOAM) {
-        var shore_edge = shore_edge_mask(bed_column, water.foam_width);
+        var shore_edge = shore_edge_mask(vertical_depth, water.foam_width);
         @if(WATER_COAST) {
-            shore_edge = shore_edge * shore_foam_lip(min(bed_column, geo_depth));
+            shore_edge = shore_edge * shore_foam_lip(vertical_depth);
         }
         ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));
         @if(WATER_FFT) {
@@ -220,14 +238,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     @if(WATER_CAUSTICS) {
         if (front) {
-            caustic_veil = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);
+            caustic_veil = seabed_caustics(bed_world.xz, vertical_depth, optical_depth, seabed, water.time, water.optics);
         }
+    }
+
+    if (front) {
+        pbr_input.material.base_color = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.base_color.a);
+        pbr_input.material.specular_transmission = 0.0;
     }
 
     out.color = apply_pbr_lighting(pbr_input);
 
+    var under_term: vec3<f32> = vec3<f32>(0.0);
     if (front) {
-        out.color = vec4<f32>(out.color.rgb * dye_veil * (1.0 + caustic_veil), out.color.a);
+        let extinction = water.optics.scattering + water.optics.absorption;
+        under_term = seabed * dye_veil * (vec3<f32>(1.0) + caustic_veil) * exp(-extinction * optical_depth);
     }
 
     if (!front) {
@@ -241,24 +266,38 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         out.color = vec4<f32>(mix(out.color.rgb, through, edge_fade), edge_fade);
     }
 
-    if (front) {
-        let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);
-        let mirror = sky * WATER_SKY_GAIN;
-        let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);
-        out.color = vec4<f32>(mix(out.color.rgb, mirror, mirror_weight), out.color.a);
+    @if(WATER_OPTICS) {
+        if (front) {
+            let in_scatter = water_volume_in_scatter(pbr_input.V, pbr_input.N, optical_depth, water.optics);
+            under_term = under_term + in_scatter * edge_fade;
+        }
     }
 
     @if(WATER_OPTICS) {
         if (front) {
-            let in_scatter = water_volume_in_scatter(pbr_input.V, pbr_input.N, ctx.depth, water.optics);
-            out.color = vec4<f32>(out.color.rgb + in_scatter * edge_fade, out.color.a);
+            let crest_height = max(ctx.p.y - water.water_height, 0.0);
+            let crest_thickness = smoothstep(0.0, 0.65, crest_height) * (0.4 + 0.6 * clamp(swell_tilt * 2.5, 0.0, 1.0));
+            let sss_dir = normalize(water.optics.sun_direction + pbr_input.N * 0.45);
+            let forward_sss = pow(max(dot(-pbr_input.V, sss_dir), 0.0), 4.0);
+            under_term = under_term + (forward_sss * water.optics.sun_illuminance + water.optics.ambient_illuminance * 0.35) * crest_thickness * dye.shallow * WATER_SSS_GAIN;
         }
+    }
+
+    if (front) {
+        let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);
+        var mirror = sky * WATER_SKY_GAIN;
+        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {
+            let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);
+            mirror = mix(mirror, ssr.rgb, ssr.a);
+        }
+        let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);
+        out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);
     }
 
     @if(WATER_FOAM) {
         var foam_tint = foam_surface_tint(pbr_input.N);
         if (!front) {
-            foam_tint = water.optics.ambient_illuminance + min(water.optics.sun_illuminance, vec3<f32>(1.0)) * 0.5;
+            foam_tint = water.optics.ambient_illuminance + water.optics.sun_illuminance * 0.5;
         }
         if (ctx.foam > 0.0) {
             out.color = vec4<f32>(blend_foam_color(out.color.rgb, foam_tint, ctx.foam), max(out.color.a, ctx.foam));

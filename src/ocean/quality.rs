@@ -19,6 +19,7 @@ pub struct WaterQualityConfig {
     pub volumetric_underwater: bool,
     pub ocean_subd_max_level: u32,
     pub vt_pool_px: usize,
+    pub ssr_steps: u32,
 }
 
 impl Default for WaterQualityConfig {
@@ -43,6 +44,7 @@ impl WaterQualityConfig {
                 volumetric_underwater: false,
                 ocean_subd_max_level: 5,
                 vt_pool_px: 1024,
+                ssr_steps: 0,
             },
             WaterQuality::Console => Self {
                 swe_resolution: 512,
@@ -57,6 +59,7 @@ impl WaterQualityConfig {
                 volumetric_underwater: false,
                 ocean_subd_max_level: 6,
                 vt_pool_px: 2048,
+                ssr_steps: 16,
             },
             WaterQuality::Pc => Self {
                 swe_resolution: 1024,
@@ -71,6 +74,7 @@ impl WaterQualityConfig {
                 volumetric_underwater: true,
                 ocean_subd_max_level: 8,
                 vt_pool_px: 8192,
+                ssr_steps: 24,
             },
         }
     }
@@ -196,6 +200,7 @@ mod tests {
             if small.hex_tiled_lean {
                 assert!(big.hex_tiled_lean);
             }
+            assert!(small.ssr_steps <= big.ssr_steps);
         }
     }
 
@@ -206,6 +211,7 @@ mod tests {
         assert!(!mobile.foam_advected);
         assert!(!mobile.hex_tiled_lean);
         assert!(!mobile.volumetric_underwater);
+        assert_eq!(mobile.ssr_steps, 0, "mobile falls back to the sky gradient");
         let pc = WaterQualityConfig::tier(WaterQuality::Pc);
         assert!(
             pc.waterfall_particles
@@ -213,6 +219,7 @@ mod tests {
                 && pc.hex_tiled_lean
                 && pc.volumetric_underwater
         );
+        assert!(pc.ssr_steps >= 24);
     }
 
     #[test]

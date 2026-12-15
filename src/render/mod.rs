@@ -26,6 +26,7 @@ use bevy_shader_kit::{
 };
 
 use crate::ocean::SeaState;
+use crate::ocean::quality::WaterQualityConfig;
 use crate::ocean::fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FFT_FRAMES, FftWaterTextures,
     SWELL_FADE, SWELL_LOOP_PERIOD, SWELL_TILE_SIZE, fft_placeholder_image, spawn_fft_bake,
@@ -202,7 +203,7 @@ pub struct WaterParams {
     pub swell_edge_length: f32,
     pub reflection_sphere_on: f32,
     pub ocean_body: f32,
-    pub pad1: f32,
+    pub ssr_steps: f32,
     pub reflection_sphere: Vec4,
 }
 
@@ -221,7 +222,7 @@ impl Default for WaterParams {
             swell_edge_length: 0.0,
             reflection_sphere_on: 0.0,
             ocean_body: 0.0,
-            pad1: 0.0,
+            ssr_steps: 16.0,
             reflection_sphere: Vec4::ZERO,
         }
     }
@@ -280,7 +281,7 @@ impl Default for WaterDye {
             shallow: Vec3::new(0.36, 0.83, 0.77),
             deep: Vec3::new(0.03, 0.26, 0.38),
             beers_law: 0.35,
-            depth_offset: -0.25,
+            depth_offset: 0.0,
             tint_exponent: 1.5,
             pad0: 0.0,
         }
@@ -758,7 +759,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::DepthSample,
-        default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        @if(WATER_REFRACT) {\n            var refraction_strength: f32 = water.refraction * edge_fade;\n            @if(WATER_COAST) {\n                refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);\n            }\n            let probe = refracted_probe(in.position, refracted_uv(ctx.slope, refraction_strength, surface_view_z));\n            var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));\n            if (surface_view_z < behind_view_z) {\n                behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            }\n            bed_column = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n        @if(!WATER_REFRACT) {\n            let behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            bed_column = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n        ctx.depth = select(max(-surface_view_z, 0.0), bed_column, front);\n",
+        default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        var probe = in.position;\n        @if(WATER_REFRACT) {\n            var refraction_strength: f32 = water.refraction * edge_fade;\n            @if(WATER_COAST) {\n                refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);\n            }\n            let disp = refracted_uv(ctx.slope, refraction_strength, surface_view_z);\n            bed_disp = uv_offset(disp);\n            probe = refracted_probe(in.position, disp);\n        }\n        var bed_ndc = prepass_depth(probe, 0u);\n        var behind_view_z = depth_ndc_to_view_z(bed_ndc);\n        if (surface_view_z < behind_view_z) {\n            probe = in.position;\n            bed_disp = vec2<f32>(0.0);\n            bed_ndc = prepass_depth(in.position, 0u);\n            behind_view_z = depth_ndc_to_view_z(bed_ndc);\n        }\n        bed_uv = frag_coord_to_uv(probe.xy);\n        bed_world = bed_world_position(probe, bed_ndc);\n        optical_depth = clamp(distance(ctx.p, bed_world), 0.0, water.optics.max_depth);\n        vertical_depth = clamp(min(ctx.p.y - bed_world.y, geo_depth), 0.0, water.optics.max_depth);\n        ctx.depth = select(max(-surface_view_z, 0.0), optical_depth, front);\n",
         locator: None,
     },
     ShaderSlot {
@@ -768,7 +769,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::FoamEdge,
-        default: "        var shore_edge = shore_edge_mask(bed_column, water.foam_width);\n        @if(WATER_COAST) {\n            shore_edge = shore_edge * shore_foam_lip(min(bed_column, geo_depth));\n        }\n        ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));\n        @if(WATER_FFT) {\n            ctx.edge = max(ctx.edge, ctx.fft_foam);\n        }\n",
+        default: "        var shore_edge = shore_edge_mask(vertical_depth, water.foam_width);\n        @if(WATER_COAST) {\n            shore_edge = shore_edge * shore_foam_lip(vertical_depth);\n        }\n        ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));\n        @if(WATER_FFT) {\n            ctx.edge = max(ctx.edge, ctx.fft_foam);\n        }\n",
         locator: None,
     },
     ShaderSlot {
@@ -783,7 +784,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::Caustics,
-        default: "    @if(WATER_CAUSTICS) {\n        if (front) {\n            caustic_veil = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);\n        }\n    }\n",
+        default: "    @if(WATER_CAUSTICS) {\n        if (front) {\n            caustic_veil = seabed_caustics(bed_world.xz, vertical_depth, optical_depth, seabed, water.time, water.optics);\n        }\n    }\n",
         locator: None,
     },
     ShaderSlot {
@@ -792,13 +793,13 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
         locator: Some("    out.color = apply_pbr_lighting(pbr_input);\n"),
     },
     ShaderSlot {
-        hook: ShaderHook::PostLighting,
-        default: "    if (front) {\n        let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);\n        let mirror = sky * WATER_SKY_GAIN;\n        let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);\n        out.color = vec4<f32>(mix(out.color.rgb, mirror, mirror_weight), out.color.a);\n    }\n",
+        hook: ShaderHook::VolumeOptics,
+        default: "        if (front) {\n            let in_scatter = water_volume_in_scatter(pbr_input.V, pbr_input.N, optical_depth, water.optics);\n            under_term = under_term + in_scatter * edge_fade;\n        }\n",
         locator: None,
     },
     ShaderSlot {
-        hook: ShaderHook::VolumeOptics,
-        default: "        if (front) {\n            let in_scatter = water_volume_in_scatter(pbr_input.V, pbr_input.N, ctx.depth, water.optics);\n            out.color = vec4<f32>(out.color.rgb + in_scatter * edge_fade, out.color.a);\n        }\n",
+        hook: ShaderHook::PostLighting,
+        default: "    if (front) {\n        let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);\n        var mirror = sky * WATER_SKY_GAIN;\n        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {\n            let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);\n            mirror = mix(mirror, ssr.rgb, ssr.a);\n        }\n        let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);\n        out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);\n    }\n",
         locator: None,
     },
     ShaderSlot {
@@ -858,6 +859,7 @@ pub(crate) fn setup_water_surface(
     mut images: ResMut<Assets<Image>>,
     mut water_materials: ResMut<Assets<WaterMaterial>>,
     sea_state: Res<SeaState>,
+    quality: Res<WaterQualityConfig>,
 ) {
     let placeholder = images.add(fft_placeholder_image());
     let template = WaterMaterial {
@@ -879,6 +881,7 @@ pub(crate) fn setup_water_surface(
             params: WaterParams {
                 refraction: sea_state.refraction,
                 ocean_body: 1.0,
+                ssr_steps: quality.ssr_steps as f32,
                 ..default()
             },
             swells: sea_state.effective_swells(),
@@ -1804,6 +1807,7 @@ mod tests {
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<Image>>()
             .init_resource::<Assets<WaterMaterial>>()
+            .init_resource::<WaterQualityConfig>()
             .add_systems(Startup, setup_water_surface);
         app.update();
 

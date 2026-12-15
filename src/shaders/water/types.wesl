@@ -13,7 +13,7 @@ struct WaterParams {
     swell_edge_length: f32,
     reflection_sphere_on: f32,
     ocean_body: f32,
-    pad1: f32,
+    ssr_steps: f32,
     reflection_sphere: vec4<f32>,
 }
 

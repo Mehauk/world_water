@@ -63,7 +63,7 @@ fn every_self_contained_library_validates_as_wgsl() {
         "water/fft",
         "water/coast",
         "water/foam",
-        "water/optics",
+        "water/caustics",
     ] {
         assert!(
             report.libraries.iter().any(|name| name == expected),
@@ -87,6 +87,7 @@ fn water_defs(fft: bool, body_foam: bool) -> Vec<(&'static str, bool)> {
         ("WATER_FFT", fft),
         ("WATER_COAST", true),
         ("DEPTH_PREPASS", true),
+        ("VIEW_TRANSMISSION_TEXTURE", true),
         ("VERTEX_POSITIONS", true),
         ("VERTEX_NORMALS", true),
     ]
