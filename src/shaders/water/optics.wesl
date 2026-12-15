@@ -123,6 +123,41 @@ fn underwater_reflection(view_dir: vec3<f32>, normal: vec3<f32>, column: f32, op
 }
 
 @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {
+const SNELL_FAR_MARCH: f32 = 1000.0;
+const SNELL_DISPERSION: f32 = 0.006;
+const SNELL_CRITICAL_WIDTH: f32 = 0.02;
+
+fn snell_window_scene(
+    frag: vec4<f32>,
+    world_pos: vec3<f32>,
+    view_dir: vec3<f32>,
+    normal: vec3<f32>,
+    optics: WaterOptics,
+) -> vec3<f32> {
+    let t_air = snell_refract(view_dir, normal, WATER_IOR);
+    if (t_air.y <= 0.0) {
+        return sky_window(view_dir, normal, optics);
+    }
+    let ndc = position_view_to_ndc(position_world_to_view(world_pos + t_air * SNELL_FAR_MARCH));
+    let uv = ndc_to_uv(ndc.xy);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return sky_window(view_dir, normal, optics);
+    }
+    let coord = vec4<f32>(uv * view.viewport.zw + view.viewport.xy, ndc.z, 0.0);
+    if (prepass_depth(coord, 0u) > frag.z) {
+        return sky_window(view_dir, normal, optics);
+    }
+    let ndv = max(dot(normal, view_dir), 0.0);
+    let k = 1.0 - WATER_IOR * WATER_IOR * (1.0 - ndv * ndv);
+    let rim = exp(-max(k, 0.0) / SNELL_CRITICAL_WIDTH);
+    let radial = uv - vec2<f32>(0.5);
+    let off = radial / max(length(radial), 0.05) * (SNELL_DISPERSION * rim);
+    let r = textureSampleLevel(view_transmission_texture, view_transmission_sampler, uv + off * 0.85, 0.0).r;
+    let g = textureSampleLevel(view_transmission_texture, view_transmission_sampler, uv, 0.0).g;
+    let b = textureSampleLevel(view_transmission_texture, view_transmission_sampler, uv + off * 1.15, 0.0).b;
+    return vec3<f32>(r, g, b);
+}
+
 const SSR_MAX_DISTANCE: f32 = 60.0;
 const SSR_THICKNESS: f32 = 0.45;
 const SSR_EDGE_FADE: f32 = 0.05;

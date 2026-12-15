@@ -24,9 +24,13 @@ struct UnderwaterSettings {
     shaft_anisotropy: f32,
     shaft_range: f32,
     meniscus_color: vec3<f32>,
+    eye_sub: f32,
 }
 
 @group(0) @binding(4) var<uniform> settings: UnderwaterSettings;
+@group(1) @binding(0) var water_prepass_texture: texture_2d<f32>;
+@group(1) @binding(1) var water_prepass_sampler: sampler;
+@group(1) @binding(2) var terrain_height_texture: texture_2d<f32>;
 
 const DISTORTION_FADE: f32 = 0.35;
 const DISTORTION_WAVE_SCALE: f32 = 1.5;
@@ -35,12 +39,9 @@ const MENISCUS_GLOW_POWER: f32 = 24.0;
 const MENISCUS_GLOW_GAIN: f32 = 0.6;
 const MENISCUS_PINCH: f32 = 0.3;
 const MENISCUS_PINCH_MAX: f32 = 0.02;
-const MENISCUS_GRAZE: f32 = 0.06;
 const UV_PROBE: f32 = 0.02;
 const SLOPE_CLAMP: f32 = 4.0;
-const FLAT_RAY: f32 = 1.0e-4;
 const NO_CROSSING: f32 = 1.0e6;
-const CROSSING_RELAX: f32 = 0.5;
 const CAUSTIC_SCALE: f32 = 1.4;
 const CAUSTIC_SPEED: f32 = 0.6;
 const CAUSTIC_SHARPNESS: f32 = 3.0;
@@ -59,54 +60,6 @@ fn surface_height(p: vec2<f32>, time: f32) -> f32 {
     return settings.water_height + mix(legacy, fft, settings.fft_on);
 }
 
-fn surface_crossing(origin: vec3<f32>, ray: vec3<f32>, surface_at_origin: f32) -> f32 {
-    if (settings.fft_on > 0.5) {
-        let slope = clamp(settings.fft_swell_slope, vec2<f32>(-SLOPE_CLAMP), vec2<f32>(SLOPE_CLAMP));
-        let denom = ray.y - dot(slope, ray.xz);
-        if (abs(denom) < 1.0e-6) {
-            return NO_CROSSING;
-        }
-        let t = (surface_at_origin - origin.y) / denom;
-        if (t < 0.0) {
-            return NO_CROSSING;
-        }
-        return t;
-    }
-    var t = (surface_at_origin - origin.y) / ray.y;
-    if (t <= 0.0) {
-        return NO_CROSSING;
-    }
-    for (var i: i32 = 0; i < 4; i = i + 1) {
-        let surface = surface_height(origin.xz + ray.xz * t, settings.time);
-        let step = (surface - origin.y) / ray.y;
-        if (step <= 0.0) {
-            break;
-        }
-        t = mix(t, step, CROSSING_RELAX);
-    }
-    return t;
-}
-
-fn underwater_span(origin: vec3<f32>, ray: vec3<f32>, t_scene: f32) -> f32 {
-    let surface_at_origin = surface_height(origin.xz, settings.time);
-    var t_enter = NO_CROSSING;
-    var t_exit = NO_CROSSING;
-    if (origin.y < surface_at_origin) {
-        t_enter = 0.0;
-        if (ray.y > FLAT_RAY) {
-            t_exit = surface_crossing(origin, ray, surface_at_origin);
-        }
-    } else if (ray.y < -FLAT_RAY) {
-        t_enter = surface_crossing(origin, ray, surface_at_origin);
-    }
-    return max(min(min(t_scene, t_exit) - t_enter, settings.optics.max_depth), 0.0);
-}
-
-fn surface_grazing(ray: vec3<f32>) -> f32 {
-    let slope = clamp(settings.fft_swell_slope, vec2<f32>(-SLOPE_CLAMP), vec2<f32>(SLOPE_CLAMP));
-    return abs(ray.y - dot(slope, ray.xz));
-}
-
 fn meniscus_pinch(uv: vec2<f32>, submersion: f32) -> f32 {
     let probe = near_plane_world(uv + vec2<f32>(0.0, UV_PROBE));
     let rise = surface_height(probe.xz, settings.time) - probe.y - submersion;
@@ -116,12 +69,15 @@ fn meniscus_pinch(uv: vec2<f32>, submersion: f32) -> f32 {
     return clamp(-submersion * UV_PROBE / rise, -MENISCUS_PINCH_MAX, MENISCUS_PINCH_MAX);
 }
 
-fn projected_caustics(hit: vec3<f32>, time: f32, extinction: vec3<f32>) -> vec3<f32> {
+fn projected_caustics(hit: vec3<f32>, time: f32, extinction: vec3<f32>, surface_gap: f32) -> vec3<f32> {
     let up = settings.optics.sun_direction;
     if (up.y < 0.1) {
         return vec3<f32>(0.0);
     }
-    let below = surface_height(hit.xz, time) - hit.y;
+    var below: f32 = surface_height(hit.xz, time) - hit.y;
+    if (surface_gap >= 0.0) {
+        below = surface_gap;
+    }
     if (below <= 0.0) {
         return vec3<f32>(0.0);
     }
@@ -160,35 +116,62 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let origin = view.world_position;
     let lens = near_plane_world(in.uv);
     let ray = normalize(lens - origin);
+    let near = view.clip_from_view[3][2];
+    let eye_dist = length(lens - origin);
 
-    let surface_y = surface_height(lens.xz, settings.time);
-    let submersion = surface_y - lens.y;
+    let prepass = textureSampleLevel(water_prepass_texture, water_prepass_sampler, in.uv, 0.0);
+    var facing: f32 = 0.0;
+    if (prepass.g > 0.5) {
+        facing = 1.0;
+    } else if (prepass.g < -0.5) {
+        facing = -1.0;
+    }
+    var t_water: f32 = NO_CROSSING;
+    if (facing != 0.0) {
+        t_water = near / max(prepass.r, 1.0e-6);
+    }
+    let underwater = settings.eye_sub > 0.0;
+    var submersion: f32 = 0.0;
+    if (facing != 0.0) {
+        submersion = -facing * (t_water - eye_dist);
+    } else if (underwater) {
+        submersion = settings.optics.max_depth;
+    }
     let half_band = max(settings.meniscus_thickness * 0.1, 1.0e-4);
-    let eye_sub = surface_height(origin.xz, settings.time) - origin.y;
-    let eye_near = 1.0 - smoothstep(0.0, max(settings.meniscus_thickness, 1.0e-3), abs(eye_sub));
-    let band = eye_near * (1.0 - smoothstep(0.0, MENISCUS_GRAZE, surface_grazing(ray)));
     let fade = smoothstep(half_band, half_band + DISTORTION_FADE, submersion);
 
     let ripple = scrolling_fbm_2d(lens.xz * DISTORTION_WAVE_SCALE + ray.xz, settings.time) - 0.5;
     let offset = ray.xz * ripple * settings.distortion_strength * fade;
+    var band: f32 = 0.0;
+    if (facing != 0.0) {
+        band = 1.0 - smoothstep(0.0, max(settings.meniscus_thickness, 1.0e-3), abs(t_water - eye_dist));
+    }
     let pinch = meniscus_pinch(in.uv, submersion) * band * MENISCUS_PINCH;
     let inset = vec2<f32>(0.5) / max(view.viewport.zw, vec2<f32>(1.0));
     let uv = clamp(in.uv + offset + vec2<f32>(0.0, pinch), inset, vec2<f32>(1.0) - inset);
 
     let wet = near_plane_world(uv);
     let wet_ray = normalize(wet - origin);
-    let wet_sub = surface_height(wet.xz, settings.time) - wet.y;
 
-    var t_scene = settings.optics.max_depth;
+    var t_scene: f32 = settings.optics.max_depth;
     var hit = wet;
     let scene_depth = sample_scene_depth(in.position.xy + offset * view.viewport.zw);
     if (scene_depth > 0.0) {
         hit = scene_world_position(uv, scene_depth);
         t_scene = distance(origin, hit);
     }
-    let span = underwater_span(origin, wet_ray, t_scene);
-    if (span <= 0.0 && wet_sub <= -settings.meniscus_thickness) {
+    var span: f32 = 0.0;
+    if (facing < 0.0) {
+        span = clamp(min(t_water, t_scene), 0.0, settings.optics.max_depth);
+    } else if (facing == 0.0 && underwater) {
+        span = min(t_scene, settings.optics.max_depth);
+    }
+    if (span <= 0.0 && submersion <= -settings.meniscus_thickness) {
         return above;
+    }
+    var surface_gap: f32 = -1.0;
+    if (facing < 0.0) {
+        surface_gap = max((t_water - t_scene) * wet_ray.y, 0.0);
     }
 
     let scene = textureSampleLevel(screen_texture, screen_sampler, uv, 0.0);
@@ -213,7 +196,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         0.0,
     );
 
-    let caustic = projected_caustics(hit, settings.time, extinction) * fade;
+    let caustic = projected_caustics(hit, settings.time, extinction, surface_gap) * fade;
     let body = scene.rgb * transmittance * (1.0 + caustic) + in_scatter;
 
     let fft_normal = normalize(vec3<f32>(-settings.fft_swell_slope.x, 1.0, -settings.fft_swell_slope.y));

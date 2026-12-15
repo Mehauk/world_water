@@ -10,7 +10,7 @@ use bevy::{
     prelude::*,
     render::{
         RenderApp, extract_component::ExtractComponent,
-        render_resource::{AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat},
+        render_resource::{AsBindGroup, BindGroupLayoutDescriptor, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat},
     },
     shader::{Shader, ShaderDefVal, ShaderRef},
 };
@@ -39,6 +39,7 @@ use crate::simulation::{scalar_placeholder_image, terrain_sampler};
 
 pub mod mesh;
 pub mod prepass;
+pub mod surface_prepass;
 
 pub const MAX_RIPPLES: usize = 32;
 pub const MAX_SWELLS: usize = 4;
@@ -519,6 +520,9 @@ pub fn water_shader_defs(key: &WaterMaterialKey) -> Vec<ShaderDefVal> {
     ]
 }
 
+pub const SURFACE_PREPASS_SHADER: &str =
+    "embedded://world_water/shaders/water/surface_prepass.wesl";
+
 pub fn apply_water_specialization(descriptor: &mut RenderPipelineDescriptor, key: &WaterMaterialKey) {
     descriptor.vertex.shader_defs.extend(water_shader_defs(key));
     if let Some(fragment) = descriptor.fragment.as_mut() {
@@ -703,6 +707,7 @@ pub struct UnderwaterPostProcess {
     pub shaft_anisotropy: f32,
     pub shaft_range: f32,
     pub meniscus_color: Vec3,
+    pub eye_sub: f32,
 }
 
 impl Default for UnderwaterPostProcess {
@@ -722,6 +727,7 @@ impl Default for UnderwaterPostProcess {
             shaft_anisotropy: 4.0,
             shaft_range: 12.0,
             meniscus_color: Vec3::new(0.55, 0.75, 0.72),
+            eye_sub: 0.0,
         }
     }
 }
@@ -739,6 +745,10 @@ impl PostProcessEffect for UnderwaterPostProcess {
 
     fn is_enabled(&self) -> bool {
         self.enabled != 0
+    }
+
+    fn extra_layout() -> Option<BindGroupLayoutDescriptor> {
+        Some(surface_prepass::water_prepass_extra_layout())
     }
 }
 

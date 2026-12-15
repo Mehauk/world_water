@@ -18,7 +18,7 @@ import package::shaders::water::flood::{flood_depth_at, flood_fade};
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
 };
-import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
+import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
@@ -30,7 +30,6 @@ const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
 const WATER_CONE_RIM_GAIN: f32 = 1.0;
 const WATER_CONE_RIM_WIDTH: f32 = 0.1;
-const WATER_CONE_FACET: f32 = 0.35;
 const WATER_SKY_GAIN: f32 = 1.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 const WATER_SSS_GAIN: f32 = 0.5;
@@ -104,7 +103,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         ctx.slope = ctx.slope + coast_lap.slope;
     }
     let swell_tilt = length(pbr_input.N.xz);
-    let swell_normal = pbr_input.N;
     let facing_slope = select(-ctx.slope, ctx.slope, front);
     pbr_input.N = tilt_normal(pbr_input.N, facing_slope);
 
@@ -149,9 +147,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     var tir: f32 = 0.0;
     var cone_rim: f32 = 0.0;
-    var cone_shimmer: f32 = 0.0;
     if (!front) {
-        let ndv = max(dot(swell_normal, pbr_input.V), 0.0);
+        let ndv = max(dot(pbr_input.N, pbr_input.V), 0.0);
         let eta = pbr_input.material.ior;
         let k = 1.0 - eta * eta * (1.0 - ndv * ndv);
         let near_critical = exp(-max(k, 0.0) / WATER_CONE_RIM_WIDTH);
@@ -160,10 +157,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         if (k > 0.0) {
             pbr_input.material.ior = 1.0 / eta;
         }
-        let facet_ndv = max(dot(tilt_normal(swell_normal, facing_slope * WATER_CONE_FACET), pbr_input.V), 0.0);
-        let facet_k = 1.0 - eta * eta * (1.0 - facet_ndv * facet_ndv);
-        let facet_tir = water_internal_fresnel(facet_ndv, sqrt(max(facet_k, 0.0)), eta);
-        cone_shimmer = facet_tir - tir;
     }
     pbr_input.material.thickness = select(mix(0.25, 0.05, tir) * edge_fade, min(ctx.depth * 0.25, 0.35) * edge_fade, front);
 
@@ -256,13 +249,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
 
     if (!front) {
-        let extinction = water.optics.scattering + water.optics.absorption;
-        let window = sky_window(pbr_input.V, pbr_input.N, water.optics) * exp(-extinction * ctx.depth);
         let net = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);
-        let haze_column = water.optics.max_depth;
-        let mirror = underwater_reflection(pbr_input.V, pbr_input.N, haze_column, water.optics) * (1.0 + net);
-        let facet_cone = clamp(tir + cone_shimmer, 0.0, 1.0);
-        let through = mix(window, mirror, facet_cone) + water.optics.sky_horizon * cone_rim * WATER_CONE_RIM_GAIN;
+        var window = sky_window(pbr_input.V, pbr_input.N, water.optics);
+        var mirror = underwater_reflection(pbr_input.V, pbr_input.N, water.optics.max_depth, water.optics) * (1.0 + net);
+        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {
+            window = snell_window_scene(in.position, ctx.p, pbr_input.V, pbr_input.N, water.optics);
+            let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);
+            mirror = mix(mirror, ssr.rgb, ssr.a);
+        }
+        let through = mix(window, mirror, tir) + water.optics.sky_horizon * cone_rim * WATER_CONE_RIM_GAIN;
         out.color = vec4<f32>(mix(out.color.rgb, through, edge_fade), edge_fade);
     }
 
