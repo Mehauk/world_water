@@ -23,6 +23,7 @@ impl Default for SWEParams {
 pub struct SWEGrid {
     pub width: usize,
     pub height: usize,
+    pub origin: Vec2,
     pub params: SWEParams,
     pub depth: Vec<f32>,
     pub terrain: Vec<f32>,
@@ -40,6 +41,7 @@ impl SWEGrid {
         Self {
             width,
             height,
+            origin: Vec2::ZERO,
             params,
             depth: vec![0.0; cells],
             terrain: vec![0.0; cells],
@@ -494,7 +496,11 @@ pub fn swe_create_particles(grid: &mut SWEGrid, particles: &mut SWEParticles) {
                 particles,
                 particles.alive,
                 count,
-                vec3(x as f32 * texel, y as f32 * texel, surface),
+                vec3(
+                    grid.origin.x + x as f32 * texel,
+                    surface,
+                    grid.origin.y + y as f32 * texel,
+                ),
                 vec3(u, 0.0, 0.0),
             );
         }
@@ -526,8 +532,12 @@ pub fn swe_create_particles(grid: &mut SWEGrid, particles: &mut SWEParticles) {
                 particles,
                 particles.alive,
                 count,
-                vec3(x as f32 * texel, y as f32 * texel, surface),
-                vec3(0.0, v, 0.0),
+                vec3(
+                    grid.origin.x + x as f32 * texel,
+                    surface,
+                    grid.origin.y + y as f32 * texel,
+                ),
+                vec3(0.0, 0.0, v),
             );
         }
     }
@@ -555,18 +565,18 @@ pub fn swe_advance_particles(grid: &mut SWEGrid, particles: &mut SWEParticles) {
         let mut vel = particles.velocity[slot];
         let speed = vel.length();
         let coefficient = drag * speed;
-        vel = (vel + vec3(0.0, 0.0, -gravity * dt)) / (1.0 + coefficient * dt);
+        vel = (vel + vec3(0.0, -gravity * dt, 0.0)) / (1.0 + coefficient * dt);
         let mut pos = particles.position[slot] + vel * dt;
-        let cx = ((pos.x / texel).floor() as i32).clamp(0, grid.width as i32 - 1) as usize;
-        let cy = ((pos.y / texel).floor() as i32).clamp(0, grid.height as i32 - 1) as usize;
+        let cx = (((pos.x - grid.origin.x) / texel).floor() as i32).clamp(0, grid.width as i32 - 1) as usize;
+        let cy = (((pos.z - grid.origin.y) / texel).floor() as i32).clamp(0, grid.height as i32 - 1) as usize;
         let cell = grid.index(cx, cy);
         let surface = grid.terrain[cell] + grid.depth[cell];
-        if pos.z <= surface {
-            pos.z = surface;
+        if pos.y <= surface {
+            pos.y = surface;
             particles.lifetime[slot] = -1.0;
             particles.pool_h[cell] += volume;
             particles.pool_u[cell] += vel.x * volume;
-            particles.pool_v[cell] += vel.y * volume;
+            particles.pool_v[cell] += vel.z * volume;
         }
         particles.position[slot] = pos;
         particles.velocity[slot] = vel;
@@ -961,6 +971,8 @@ mod tests {
     fn the_shaders_mirror_the_grid_algebra() {
         let walls = include_str!("../shaders/water/swe_boundaries.wesl");
         assert!(walls.contains("terrain_left > terrain_right + depth_right"));
+        assert!(walls.contains("swe_wf_x[cell] = 0u"));
+        assert!(walls.contains("swe_wf_y[cell] = 0u"));
         let height = include_str!("../shaders/water/swe_height.wesl");
         assert!(height.contains("if (velocity <= 0.0)"));
         assert!(height.contains("east - west + north - south"));
@@ -983,7 +995,13 @@ mod tests {
         assert!(particles.contains("swe_debt[debt] + flux - f32(count) * sim.particle_volume"));
         assert!(particles.contains("let available = max(up_depth - drain, 0.0)"));
         assert!(particles.contains("swe_face_flux(available, u)"));
-        assert!(particles.contains("vec3<f32>(origin, surface)"));
+        assert!(particles.contains("vec3<f32>(sim.origin.x + origin.x, surface, sim.origin.y + origin.y)"));
+        assert!(particles.contains("vec3<f32>(0.0, -sim.gravity * sim.time_step, 0.0)"));
+        assert!(particles.contains("(p.x - sim.origin.x) / sim.texel"));
+        assert!(particles.contains("(p.z - sim.origin.y) / sim.texel"));
+        assert!(particles.contains("if (p.y <= surface)"));
+        assert!(particles.contains("SWE_FIXED_SCALE: f32 = 65536.0"));
+        assert!(particles.contains("i32(round(v.x * sim.particle_volume * SWE_FIXED_SCALE))"));
         assert!(particles.contains("sim.particle_volume * SWE_FIXED_SCALE"));
         assert!(particles.contains("depth * area + pool_h"));
         assert!(particles.contains("abs(face_velocity)"));
@@ -1291,7 +1309,7 @@ mod tests {
             },
         );
         particles.alive = 1;
-        particles.position[0] = vec3(1.5, 1.5, -1.0);
+        particles.position[0] = vec3(1.5, -1.0, 1.5);
         particles.velocity[0] = vec3(3.0, 0.0, 0.0);
         particles.lifetime[0] = 1.0;
         swe_advance_particles(&mut grid, &mut particles);

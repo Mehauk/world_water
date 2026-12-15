@@ -36,15 +36,8 @@ pub fn normal_from_gradient(gradient: Vec2) -> Vec3 {
     vec3(-gradient.x, 1.0, -gradient.y).normalize()
 }
 
-pub fn depth_to_view_depth(ndc_depth: f32, near: f32, far: f32) -> f32 {
-    near * far / (near + ndc_depth * (far - near))
-}
-
-pub fn pixel_footprint(view_depth: f32, wide_tan: f32, aspect: f32, size: UVec2) -> Vec2 {
-    vec2(
-        2.0 * wide_tan * aspect * view_depth / size.x as f32,
-        2.0 * wide_tan * view_depth / size.y as f32,
-    )
+pub fn depth_to_view_depth(ndc_depth: f32, near: f32) -> f32 {
+    near / ndc_depth.max(1.0e-6)
 }
 
 fn hash2(x: i32, y: i32) -> f32 {
@@ -198,27 +191,25 @@ mod tests {
     }
 
     #[test]
-    fn the_finite_far_depth_linearises_both_ways() {
-        let (near, far) = (0.1f32, 1000.0);
+    fn the_reverse_z_depth_linearises_to_view_distance() {
+        let near = 0.1f32;
         assert!(
-            ((depth_to_view_depth(0.0, near, far) - far) / far).abs() < 1.0e-3,
-            "reverse-Z ndc 0 is the far plane: {}",
-            depth_to_view_depth(0.0, near, far)
-        );
-        assert!(
-            (depth_to_view_depth(1.0, near, far) - near).abs() < 1.0e-5,
+            (depth_to_view_depth(1.0, near) - near).abs() < 1.0e-6,
             "reverse-Z ndc 1 is the near plane: {}",
-            depth_to_view_depth(1.0, near, far)
+            depth_to_view_depth(1.0, near)
         );
-        let mid = depth_to_view_depth(0.5, near, far);
-        assert!(mid > near && mid < far, "mid depth sits inside: {mid}");
-        let near_foot = pixel_footprint(near, 0.5, 1.5, UVec2::new(1000, 1000));
-        let far_foot = pixel_footprint(mid, 0.5, 1.5, UVec2::new(1000, 1000));
         assert!(
-            far_foot.x > near_foot.x,
-            "the footprint grows with distance"
+            (depth_to_view_depth(0.5, near) - 2.0 * near).abs() < 1.0e-6,
+            "half depth sits at twice the near distance"
         );
-        assert!((far_foot.x - far_foot.y * 1.5).abs() < 1.0e-6);
+        assert!(
+            depth_to_view_depth(0.01, near) > 50.0 * near,
+            "depth near zero runs away toward the horizon"
+        );
+        assert!(
+            depth_to_view_depth(0.9, near) < depth_to_view_depth(0.1, near),
+            "view distance shrinks as reverse-Z depth grows"
+        );
     }
 
     #[test]
@@ -227,12 +218,12 @@ mod tests {
         assert!(shader.contains("f32(h & 0xFFFFu) / 32768.0 - 1.0"));
         assert!(shader.contains("amplitude * wp_value_noise(advected * frequency)"));
         assert!(shader.contains("ndc * (wp.main_tan / wp.wide_tan) * 0.5 + vec2<f32>(0.5, 0.5)"));
-        assert!(shader.contains("let d = wp.near * wp.far / (wp.near + ndc_depth * (wp.far - wp.near));"));
+        assert!(shader.contains("wp.near / max(ndc_depth, 1.0e-6)"));
+        assert!(shader.contains("uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0"));
         assert!(shader.contains("wp_flow_texel(world.xz)"));
         assert!(shader.contains("h_here * wp.fbm_gain + textureLoad(wp_particles, cell, 0).x"));
-        assert!(shader.contains("(east - west) / (2.0 * dx)"));
-        assert!(shader.contains("(north - south) / (2.0 * dy)"));
-        assert!(shader.contains("normalize(vec3(-gx, 1.0, -gz))"));
+        assert!(shader.contains("cross(p_north - p_south, p_east - p_west)"));
+        assert!(shader.contains("if (normal.y < 0.0)"));
     }
 
     #[test]

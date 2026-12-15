@@ -27,6 +27,12 @@ var swe_terrain: texture_2d<f32>;
 @group(0) @binding(3)
 var<storage, read_write> swe_walls: array<u32>;
 
+@group(0) @binding(5)
+var<storage, read_write> swe_wf_x: array<u32>;
+
+@group(0) @binding(6)
+var<storage, read_write> swe_wf_y: array<u32>;
+
 fn swe_face_wall(depth_left: f32, terrain_left: f32, depth_right: f32, terrain_right: f32) -> bool {
     let dry_left = depth_left <= SWE_WALL_EPSILON;
     let dry_right = depth_right <= SWE_WALL_EPSILON;
@@ -41,6 +47,8 @@ fn swe_boundaries(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let cell = gid.y * swe.width + gid.x;
+    swe_wf_x[cell] = 0u;
+    swe_wf_y[cell] = 0u;
     let gx = i32(gid.x);
     let gy = i32(gid.y);
     let here = vec2<i32>(gx, gy);

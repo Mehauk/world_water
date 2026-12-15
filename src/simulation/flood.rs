@@ -649,7 +649,8 @@ impl SweFloodField {
             texel: cell.x,
             ..default()
         };
-        let grid = SWEGrid::new(resolution.x as usize, resolution.y as usize, params);
+        let mut grid = SWEGrid::new(resolution.x as usize, resolution.y as usize, params);
+        grid.origin = bounds_min;
         let particles = SWEParticles::new(&grid, SWEParticleParams::default());
         Self {
             resolution,

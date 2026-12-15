@@ -39,7 +39,8 @@ impl Plugin for BoatPlugin {
                         .before(BuoyancySystems::Sample),
                     moor_the_fleet.before(BuoyancySystems::Sample),
                 ),
-            );
+            )
+            .add_systems(Update, fit_ship_models);
     }
 }
 
@@ -140,9 +141,26 @@ fn spawn_fleet(mut commands: Commands, asset_server: Res<AssetServer>, route: Re
         WorldAssetRoot(scene),
         Visibility::default(),
         Name::new("Ship Pinnace"),
-        Transform::from_xyz(start.position.x, 0.0, start.position.z)
-            .with_scale(Vec3::splat(MODEL_SCALE)),
+        Transform::from_xyz(start.position.x, 0.0, start.position.z),
     ));
+}
+
+#[derive(Component)]
+struct FittedShipModel;
+
+fn fit_ship_models(
+    mut commands: Commands,
+    fleet: Query<&Children, With<Boat>>,
+    mut models: Query<&mut Transform, Without<FittedShipModel>>,
+) {
+    for children in &fleet {
+        for child in children.iter() {
+            if let Ok(mut transform) = models.get_mut(child) {
+                transform.scale *= Vec3::splat(MODEL_SCALE);
+                commands.entity(child).insert(FittedShipModel);
+            }
+        }
+    }
 }
 
 fn sail_fleet(

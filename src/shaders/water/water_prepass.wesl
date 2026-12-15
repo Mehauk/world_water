@@ -40,6 +40,19 @@ fn wp_remap(ndc: vec2<f32>) -> vec2<f32> {
     return ndc * (wp.main_tan / wp.wide_tan) * 0.5 + vec2<f32>(0.5, 0.5);
 }
 
+fn wp_view_depth(ndc_depth: f32) -> f32 {
+    return wp.near / max(ndc_depth, 1.0e-6);
+}
+
+fn wp_unproject(texel: vec2<f32>, d: f32) -> vec3<f32> {
+    let uv = texel / vec2<f32>(wp.size);
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    return wp.cam_pos.xyz
+        + wp.cam_fwd.xyz * d
+        + wp.cam_right.xyz * (ndc.x * wp.wide_tan * wp.aspect * d)
+        + wp.cam_up.xyz * (ndc.y * wp.wide_tan * d);
+}
+
 fn wp_hash2(x: i32, y: i32) -> f32 {
     var h = (bitcast<u32>(x) * 0x9E3779B1u) ^ (bitcast<u32>(y) * 0x85EBCA77u);
     h = h ^ (h >> 16u);
@@ -94,12 +107,8 @@ fn water_prepass_displace(@builtin(global_invocation_id) gid: vec3<u32>) {
         textureStore(wp_displacement_out, cell, vec4<f32>(0.0, 0.0, 0.0, 0.0));
         return;
     }
-    let d = wp.near * wp.far / (wp.near + ndc_depth * (wp.far - wp.near));
-    let ndc = (vec2<f32>(vec2<u32>(gid.x, gid.y)) + vec2<f32>(0.5, 0.5)) / vec2<f32>(wp.size) * 2.0 - vec2<f32>(1.0, 1.0);
-    let world = wp.cam_pos.xyz
-        + wp.cam_fwd.xyz * d
-        + wp.cam_right.xyz * (ndc.x * wp.wide_tan * wp.aspect * d)
-        + wp.cam_up.xyz * (ndc.y * wp.wide_tan * d);
+    let d = wp_view_depth(ndc_depth);
+    let world = wp_unproject(vec2<f32>(vec2<u32>(gid.x, gid.y)) + vec2<f32>(0.5, 0.5), d);
     let flow = textureLoad(wp_flow, wp_flow_texel(world.xz), 0).xy;
     let h_here = wp_fbm(world.xz, flow, wp.time);
     let height = h_here * wp.fbm_gain + textureLoad(wp_particles, cell, 0).x;
@@ -118,15 +127,23 @@ fn water_prepass_normal(@builtin(global_invocation_id) gid: vec3<u32>) {
         textureStore(wp_normal_out, cell, vec4<f32>(0.0, 1.0, 0.0, 0.0));
         return;
     }
-    let d = wp.near * wp.far / (wp.near + ndc_depth * (wp.far - wp.near));
-    let dx = 2.0 * wp.wide_tan * wp.aspect * d / f32(wp.size.x);
-    let dy = 2.0 * wp.wide_tan * d / f32(wp.size.y);
+    let d = wp_view_depth(ndc_depth);
+    let centre = vec2<f32>(f32(cell.x), f32(cell.y)) + vec2<f32>(0.5, 0.5);
     let west = textureLoad(wp_displacement, vec2<i32>(max(cell.x - 1, 0), cell.y), 0).x;
     let east = textureLoad(wp_displacement, vec2<i32>(min(cell.x + 1, dims.x - 1), cell.y), 0).x;
     let south = textureLoad(wp_displacement, vec2<i32>(cell.x, max(cell.y - 1, 0)), 0).x;
     let north = textureLoad(wp_displacement, vec2<i32>(cell.x, min(cell.y + 1, dims.y - 1)), 0).x;
-    let gx = (east - west) / (2.0 * dx);
-    let gz = (north - south) / (2.0 * dy);
-    let normal = normalize(vec3(-gx, 1.0, -gz));
+    let p_west = wp_unproject(centre + vec2<f32>(-1.0, 0.0), d) + vec3<f32>(0.0, west, 0.0);
+    let p_east = wp_unproject(centre + vec2<f32>(1.0, 0.0), d) + vec3<f32>(0.0, east, 0.0);
+    let p_south = wp_unproject(centre + vec2<f32>(0.0, -1.0), d) + vec3<f32>(0.0, south, 0.0);
+    let p_north = wp_unproject(centre + vec2<f32>(0.0, 1.0), d) + vec3<f32>(0.0, north, 0.0);
+    let slope = cross(p_north - p_south, p_east - p_west);
+    var normal = vec3<f32>(0.0, 1.0, 0.0);
+    if (length(slope) > 1.0e-8) {
+        normal = normalize(slope);
+        if (normal.y < 0.0) {
+            normal = -normal;
+        }
+    }
     textureStore(wp_normal_out, cell, vec4<f32>(normal, 0.0));
 }
