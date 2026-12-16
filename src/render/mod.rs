@@ -43,6 +43,7 @@ use crate::render::mesh::{
 use crate::simulation::{scalar_placeholder_image, terrain_sampler};
 
 pub mod foam_trail;
+pub mod hull_speed;
 pub mod mesh;
 pub mod prepass;
 pub mod surface_prepass;
@@ -68,6 +69,15 @@ pub const COAST_GRAVITY: f32 = 9.81;
 pub const COAST_BREAK_DEPTH: f32 = 1.5;
 pub const COAST_CREST_SKEW: f32 = 0.35;
 pub const COAST_SHOAL_FLOOR: f32 = 0.05;
+pub const COAST_BACKWASH_DEPTH: f32 = 1.2;
+pub const COAST_BORE_SHARPNESS: f32 = 1.4;
+pub const COAST_BACKWASH_GAIN: f32 = 0.35;
+pub const COAST_BACKWASH_LAG: f32 = 0.6;
+pub const COAST_RIB_FLOOR: f32 = 0.25;
+pub const COAST_RUNUP_SLOPE_PEAK: f32 = 0.8;
+pub const COAST_BACKWASH_FOAM_GAIN: f32 = 1.4;
+pub const COAST_BORE_FRONT_GAIN: f32 = 1.0;
+pub const COAST_BORE_FRONT_SHARP: f32 = 2.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
@@ -384,6 +394,46 @@ impl WaterCoast {
         phase.cos() + 2.0 * skew * (2.0 * phase).cos()
     }
 
+    pub fn backwash_gate(&self, rest_depth: f32) -> f32 {
+        1.0 - smoothstep(0.0, COAST_BACKWASH_DEPTH, rest_depth)
+    }
+
+    pub fn bore(&self, phase: f32) -> f32 {
+        phase.sin().max(0.0).powf(COAST_BORE_SHARPNESS)
+    }
+
+    pub fn bore_slope(&self, phase: f32) -> f32 {
+        let rising = phase.sin().max(0.0);
+        COAST_BORE_SHARPNESS * rising.powf(COAST_BORE_SHARPNESS - 1.0) * phase.cos()
+    }
+
+    pub fn drawdown(&self, phase: f32) -> f32 {
+        -COAST_BACKWASH_GAIN * (phase - COAST_BACKWASH_LAG).sin()
+    }
+
+    pub fn drawdown_slope(&self, phase: f32) -> f32 {
+        -COAST_BACKWASH_GAIN * (phase - COAST_BACKWASH_LAG).cos()
+    }
+
+    pub fn runup(&self, phase: f32, skew: f32, gate: f32) -> f32 {
+        let lap = self.crest(phase, skew);
+        lerp(lap, self.bore(phase) + self.drawdown(phase), gate)
+    }
+
+    pub fn runup_slope(&self, phase: f32, skew: f32, gate: f32) -> f32 {
+        let lap = self.crest_slope(phase, skew);
+        lerp(lap, self.bore_slope(phase) + self.drawdown_slope(phase), gate)
+    }
+
+    pub fn backwash_foam(&self, phase: f32, skew: f32, gate: f32, band: f32, rib: f32) -> f32 {
+        let rate = self.runup_slope(phase, skew, gate) / COAST_RUNUP_SLOPE_PEAK;
+        let draining = (-rate).max(0.0).powf(1.5);
+        let bore_front = rate.max(0.0).powf(COAST_BORE_FRONT_SHARP);
+        let ribs = lerp(COAST_RIB_FLOOR, 1.0, rib);
+        let foam = draining * COAST_BACKWASH_FOAM_GAIN * ribs + bore_front * COAST_BORE_FRONT_GAIN;
+        (foam * band * gate * self.foam_bands).clamp(0.0, 1.0)
+    }
+
     pub fn vert_damp(&self, rest_depth: f32) -> f32 {
         let deep = smoothstep(0.0, SHOAL_DEPTH, rest_depth);
         let shallow = lerp(self.lap_scale, 1.0, deep);
@@ -398,7 +448,8 @@ impl WaterCoast {
 
     pub fn swash_at(&self, rest_depth: f32, phase: f32) -> f32 {
         let skew = self.break_skew(rest_depth);
-        self.swash_amplitude * self.lap_band(rest_depth) * self.crest(phase, skew)
+        let gate = self.backwash_gate(rest_depth);
+        self.swash_amplitude * self.lap_band(rest_depth) * self.runup(phase, skew, gate)
     }
 }
 
@@ -2055,14 +2106,144 @@ mod tests {
     }
 
     #[test]
+    fn the_backwash_gate_opens_only_where_the_wave_breaks() {
+        let coast = WaterCoast::default();
+        assert!((coast.backwash_gate(0.0) - 1.0).abs() < 1.0e-6, "the beach drains");
+        assert!(coast.backwash_gate(0.6) < coast.backwash_gate(0.3));
+        assert!(coast.backwash_gate(0.6) > 0.0 && coast.backwash_gate(0.6) < 1.0);
+        assert_eq!(coast.backwash_gate(COAST_BACKWASH_DEPTH), 0.0, "offshore the lap is symmetric");
+        assert_eq!(coast.backwash_gate(9.0), 0.0);
+    }
+
+    #[test]
+    fn the_bore_is_a_sharp_crest_over_a_long_drawdown() {
+        let coast = WaterCoast::default();
+        let phases: Vec<f32> = (0..4096).map(|step| step as f32 * TAU / 4096.0).collect();
+        let extremes = |gate: f32| {
+            let values: Vec<f32> = phases
+                .iter()
+                .map(|phase| coast.runup(*phase, COAST_CREST_SKEW, gate))
+                .collect();
+            let peak = values.iter().cloned().fold(f32::MIN, f32::max);
+            let trough = values.iter().cloned().fold(f32::MAX, f32::min);
+            (peak, trough)
+        };
+        let (bore_peak, bore_trough) = extremes(1.0);
+        let (lap_peak, lap_trough) = extremes(0.0);
+        assert!(bore_peak > 0.6, "the bore stands up, got {bore_peak}");
+        assert!(
+            bore_trough < -0.1,
+            "the backwash draws the level below still water, got {bore_trough}"
+        );
+        let bore_swing = bore_peak / -bore_trough;
+        let lap_swing = lap_peak / -lap_trough;
+        assert!(
+            bore_swing > lap_swing * 2.0,
+            "the shallow profile is one-sided where the deep lap is symmetric: {bore_swing} against {lap_swing}"
+        );
+    }
+
+    #[test]
+    fn the_bore_blends_in_without_a_step() {
+        let coast = WaterCoast::default();
+        let mut previous = coast.swash_at(2.0, 1.0);
+        let mut depth = 2.0;
+        while depth > 0.0 {
+            depth -= 0.005;
+            let value = coast.swash_at(depth, 1.0);
+            assert!(
+                (value - previous).abs() < 0.01,
+                "the swash steps at {depth} m: {value} after {previous}"
+            );
+            previous = value;
+        }
+    }
+
+    #[test]
+    fn the_runup_slope_is_the_runup() {
+        let coast = WaterCoast::default();
+        for gate in [0.0, 0.5, 1.0] {
+            for skew in [0.0, COAST_CREST_SKEW] {
+                for step in 1..64 {
+                    let phase = step as f32 * TAU / 64.0;
+                    if phase.sin() < 0.1 {
+                        continue;
+                    }
+                    let h = 1.0e-3;
+                    let numeric = (coast.runup(phase + h, skew, gate)
+                        - coast.runup(phase - h, skew, gate))
+                        / (2.0 * h);
+                    let analytic = coast.runup_slope(phase, skew, gate);
+                    assert!(
+                        (numeric - analytic).abs() < 1.0e-2,
+                        "the slope disagrees with the height at {phase}: {analytic} vs {numeric}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_backwash_leaves_foam_on_the_foreshore() {
+        let coast = WaterCoast {
+            swash_reach: 0.6,
+            ..default()
+        };
+        for (rest_depth, floor) in [(-0.3, 0.25), (-0.15, 0.5), (-0.05, 0.5), (0.05, 0.5)] {
+            let gate = coast.backwash_gate(rest_depth);
+            let skew = coast.break_skew(rest_depth);
+            let band = coast.lap_band(rest_depth);
+            let peak = (0..512)
+                .map(|step| coast.backwash_foam(step as f32 * TAU / 512.0, skew, gate, band, 0.5))
+                .fold(0.0_f32, f32::max);
+            assert!(
+                peak > floor,
+                "the foreshore at rest depth {rest_depth} barely froths: peak {peak}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_runup_slope_reaches_its_normalising_peak() {
+        let coast = WaterCoast::default();
+        let peak = (0..512)
+            .map(|step| coast.runup_slope(step as f32 * TAU / 512.0, 0.0, 1.0).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            (peak - COAST_RUNUP_SLOPE_PEAK).abs() < 0.15,
+            "the bore's steepest slope is {peak}, so the foam normalization by \
+             {COAST_RUNUP_SLOPE_PEAK} no longer maps it onto full scale"
+        );
+    }
+
+    #[test]
     fn the_cpu_coast_mirrors_the_shader() {
         let source = include_str!("../shaders/water/coast.wesl");
         assert!(source.contains("sin(phase) + skew * sin(2.0 * phase)"));
         assert!(source.contains("cos(phase) + 2.0 * skew * cos(2.0 * phase)"));
+        assert!(source.contains("mix(lap, coast_bore(phase) + coast_drawdown(phase), gate)"));
+        assert!(
+            source.contains("mix(lap, coast_bore_slope(phase) + coast_drawdown_slope(phase), gate)")
+        );
         assert!(source.contains(&format!("COAST_GRAVITY: f32 = {COAST_GRAVITY}")));
         assert!(source.contains(&format!("COAST_CREST_SKEW: f32 = {COAST_CREST_SKEW}")));
-        assert!(source.contains(&format!("COAST_BREAK_DEPTH: f32 = {COAST_BREAK_DEPTH}")));
-        assert!(source.contains(&format!("COAST_SHOAL_FLOOR: f32 = {COAST_SHOAL_FLOOR}")));
+        for (name, value) in [
+            ("COAST_BREAK_DEPTH", COAST_BREAK_DEPTH),
+            ("COAST_SHOAL_FLOOR", COAST_SHOAL_FLOOR),
+            ("COAST_BACKWASH_DEPTH", COAST_BACKWASH_DEPTH),
+            ("COAST_BORE_SHARPNESS", COAST_BORE_SHARPNESS),
+            ("COAST_BACKWASH_GAIN", COAST_BACKWASH_GAIN),
+            ("COAST_BACKWASH_LAG", COAST_BACKWASH_LAG),
+            ("COAST_RIB_FLOOR", COAST_RIB_FLOOR),
+            ("COAST_RUNUP_SLOPE_PEAK", COAST_RUNUP_SLOPE_PEAK),
+            ("COAST_BACKWASH_FOAM_GAIN", COAST_BACKWASH_FOAM_GAIN),
+            ("COAST_BORE_FRONT_GAIN", COAST_BORE_FRONT_GAIN),
+            ("COAST_BORE_FRONT_SHARP", COAST_BORE_FRONT_SHARP),
+        ] {
+            let spelling = format!("{name}: f32 = {value}");
+            assert!(source.contains(&spelling), "{spelling} is missing");
+        }
+        assert!(source.contains("let draining = pow(max(-rate, 0.0), 1.5);"));
     }
 
     #[test]

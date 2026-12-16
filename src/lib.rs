@@ -40,6 +40,7 @@ pub use query::{
     WaterQuery, WaterSample, beer_lambert, light_shaft_intensity, submerged_at,
 };
 pub use render::foam_trail::{FoamTrailGrid, FoamTrailGpuPlugin, FoamTrailUniform};
+pub use render::hull_speed::HullSpeedHistory;
 pub use render::mesh::{Sea, SeaRing};
 pub use render::prepass::*;
 pub use render::surface_prepass::{WaterPrepassMirror, WaterPrepassView, WaterSurfacePrepassPlugin};
@@ -51,10 +52,12 @@ pub use render::swe::{
     SweSimUniform, SweSprayUniform, SweSprayView, SweSpring,
 };
 pub use render::{
-    COAST_BREAK_DEPTH, COAST_CREST_SKEW, COAST_GRAVITY, COAST_LAP_DEPTH, COAST_SHOAL_FLOOR,
+    COAST_BORE_SHARPNESS, COAST_BREAK_DEPTH, COAST_BACKWASH_DEPTH, COAST_BACKWASH_GAIN,
+    COAST_BACKWASH_LAG, COAST_CREST_SKEW, COAST_GRAVITY, COAST_LAP_DEPTH, COAST_SHOAL_FLOOR,
     COAST_SHORE_ZONE, COAST_SLOPE_CEILING, COAST_SLOPE_FLOOR, COAST_WOBBLE, FftWaterParams,
     KELVIN_SLOPE, MAX_RIPPLES, MAX_SWELLS, MAX_WAKES, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD,
-    MAX_WAKE_SURGES, MENISCUS_BAND_SCALE, MIN_MENISCUS_BAND, RippleSet, RippleWave, SHOAL_DEPTH, SwellSet,
+    MAX_WAKE_SURGES, MENISCUS_BAND_SCALE, MIN_MENISCUS_BAND, RippleSet, RippleWave, SHOAL_DEPTH,
+    SwellSet,
     SwellWave, UnderwaterPostProcess, WakeHead, WakeNode, WakeSet, WakeSurge, WaterCaustics,
     WaterCoast, WaterDetail, WaterDye, WaterMaterial, WaterMaterialExt, WaterMaterialKey,
     WaterOptics, WaterParams, WaterSurface, WorldField, apply_water_specialization,

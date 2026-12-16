@@ -9,7 +9,9 @@ import bevy_shader_kit::shaders::math::falloff::view_distance_fade;
 import bevy_shader_kit::shaders::math::normal::tilt_normal;
 import package::shaders::water::body::body_hull_distance;
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
-import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_vert_damp, coast_wave};
+import package::shaders::water::coast::{
+    coast, CoastWave, coast_backwash_foam, coast_surf_foam, coast_vert_damp, coast_wave,
+};
 import package::shaders::water::detail::{detail, detail_field, detail_footprint};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
@@ -77,7 +79,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     var geo_depth: f32 = water.optics.max_depth;
     var edge_fade: f32 = flood_fade(flood);
-    var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0, 0.0);
+    var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, vec2<f32>(0.0));
     var coast_feather: f32 = coast.feather_depth;
     var wake_damp: f32 = 1.0;
     @if(WATER_COAST) {
@@ -247,6 +249,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         @if(WATER_COAST) {
             if (open_coast) {
                 ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern));
+                ctx.edge = max(ctx.edge, coast_backwash_foam(coast_lap, ctx.p.xz));
             }
         }
         ctx.edge = ctx.edge * edge_fade;
