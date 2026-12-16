@@ -37,8 +37,7 @@ pub use ocean::{
     weather_strengths,
 };
 pub use query::{
-    FloatingHull, HullEmission, WaterQuery, WaterSample, beer_lambert, light_shaft_intensity,
-    step_hull, submerged_at,
+    WaterQuery, WaterSample, beer_lambert, light_shaft_intensity, submerged_at,
 };
 pub use render::foam_trail::{FoamTrailGrid, FoamTrailGpuPlugin, FoamTrailUniform};
 pub use render::mesh::{Sea, SeaRing};

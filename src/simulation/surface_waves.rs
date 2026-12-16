@@ -228,6 +228,24 @@ mod tests {
     }
 
     #[test]
+    fn a_pulse_diffracts_round_the_end_of_a_wall() {
+        let mut field = SurfaceWaveField::new(32, SurfaceWaveParams::default());
+        for y in 0..28 {
+            field.set_boundary(16, y, true);
+        }
+        field.stamp(8, 16, 1.0);
+        let mut beyond = 0.0f32;
+        for _ in 0..300 {
+            field.step();
+            beyond = beyond.max(field.sample(IVec2::new(24, 16)));
+        }
+        assert!(
+            beyond > 1.0e-3,
+            "the ripple diffracts around the wall: {beyond}"
+        );
+    }
+
+    #[test]
     fn the_toroidal_domain_scrolls_without_wrapping_stale_impulses() {
         let mut field = SurfaceWaveField::new(16, SurfaceWaveParams::default());
         field.domain = SurfaceWaveDomain::Toroidal;

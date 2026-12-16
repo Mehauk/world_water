@@ -134,9 +134,9 @@ mod tests {
     #[test]
     fn the_weather_drives_the_whole_surface_pipeline() {
         use crate::bodies::WaterBodyId;
+        use crate::buoyancy::{BuoyancyProbe, BuoyancyWaterSamples, Buoyant, HullRide, settle_hulls};
         use crate::ocean::gpu_fft::{spectrum_variance, synthesize};
-        use crate::query::{FloatingHull, WaterQuery, WaterSample, step_hull};
-        use crate::simulation::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
+        use crate::query::{WaterQuery, WaterSample};
 
         let calm = SurfaceForcing {
             wind_speed: 4.0,
@@ -185,35 +185,30 @@ mod tests {
                 |acc, (i, h)| if *h > acc.1 { (i, *h) } else { acc },
             );
         let crest = vec2((peak % n) as f32 + 0.5, (peak / n) as f32 + 0.5);
-        let mut hull = FloatingHull::new(500.0, 1.0);
-        hull.drag_coefficient = 200.0;
-        hull.position = vec3(crest.x, 0.0, crest.y);
-        for _ in 0..1800 {
-            step_hull(&mut hull, &query, Some(crest), 1.0 / 60.0);
-        }
-        assert!(
-            (hull.position.y - at(crest)).abs() < 0.05,
-            "the hull settles on the synthesized swell crest: y {} vs surface {}",
-            hull.position.y,
-            at(crest)
-        );
 
-        hull.velocity.y = -2.0;
-        let emission = step_hull(&mut hull, &query, Some(crest), 1.0 / 60.0);
-        let strength = emission
-            .stamp
-            .expect("a descending hull near the player stamps")
-            .1;
-        let mut waves = SurfaceWaveField::new(32, SurfaceWaveParams::default());
-        waves.stamp(4, 4, strength);
-        let mut ripple = 0.0f32;
-        for _ in 0..120 {
-            waves.step();
-            ripple = ripple.max(waves.sample(IVec2::new(10, 4)).abs());
+        let buoyant = Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.4, 1.0)]);
+        let mut samples = BuoyancyWaterSamples::default();
+        query.sample_probes(&buoyant, vec3(crest.x, 0.0, crest.y), Quat::IDENTITY, &mut samples);
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(16),
+            ))
+            .add_systems(FixedUpdate, settle_hulls);
+        let hull = app
+            .world_mut()
+            .spawn((buoyant, samples, HullRide::default(), Transform::default()))
+            .id();
+        for _ in 0..600 {
+            app.update();
         }
+
+        let height = app.world().get::<Transform>(hull).unwrap().translation.y;
         assert!(
-            ripple > 1.0e-4,
-            "the hull's stamp radiates through the surface wave field: {ripple}"
+            (height - at(crest)).abs() < 0.05,
+            "the hull settles on the synthesized swell crest: y {height} vs surface {}",
+            at(crest)
         );
     }
 

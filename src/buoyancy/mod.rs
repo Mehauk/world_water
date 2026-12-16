@@ -8,7 +8,7 @@ pub use body::{
     BuoyancyProbe, BuoyancyWaterSamples, Buoyant, WaterPointSample, submerged_fraction,
 };
 pub use hull::{HullRide, settle_hulls};
-pub use solver::{BodyFrame, angular_damping, apply_to};
+pub use solver::{BodyFrame, added_mass, angular_damping, apply_to};
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuoyancySystems {

@@ -21,6 +21,8 @@ pub fn apply_to(
     if !buoyant.enabled || frame.mass <= 0.0 {
         return;
     }
+    let added = added_mass(buoyant, samples, frame);
+    let inertia_share = frame.mass / (frame.mass + added);
     for (probe, sample) in buoyant.probes.iter().zip(&samples.samples) {
         let at = probe.world_position(frame.center, frame.rotation);
         let fraction = submerged_fraction(sample.surface_height, at.y, probe.radius);
@@ -36,10 +38,36 @@ pub fn apply_to(
                 swept - sample.flow,
                 frame.rotation,
             );
+        let force = force * inertia_share;
         if force != Vec3::ZERO {
             push(at, force);
         }
     }
+    let carried = Vec3::Y * (added * gravity * frame.gravity_scale * inertia_share);
+    if carried != Vec3::ZERO {
+        push(frame.center, carried);
+    }
+}
+
+pub fn added_mass(
+    buoyant: &Buoyant,
+    samples: &BuoyancyWaterSamples,
+    frame: &BodyFrame,
+) -> f32 {
+    buoyant.added_mass_coefficient * displaced_fluid_mass(buoyant, samples, frame)
+}
+
+fn displaced_fluid_mass(
+    buoyant: &Buoyant,
+    samples: &BuoyancyWaterSamples,
+    frame: &BodyFrame,
+) -> f32 {
+    if !buoyant.lift_enabled {
+        return 0.0;
+    }
+    frame.mass
+        * buoyant.density_ratio
+        * buoyant.wetness(samples, frame.center, frame.rotation)
 }
 
 fn lift(buoyant: &Buoyant, weight: f32, fraction: f32, frame: &BodyFrame, gravity: f32) -> Vec3 {
@@ -94,10 +122,17 @@ mod tests {
         frame: &BodyFrame,
     ) -> Vec<(Vec3, Vec3)> {
         let mut found = Vec::new();
-        apply_to(buoyant, samples, frame, 9.81, |at, force| {
+        apply_to(buoyant, samples, frame, GRAVITY, |at, force| {
             found.push((at, force));
         });
         found
+    }
+
+    fn net_force(buoyant: &Buoyant, samples: &BuoyancyWaterSamples, frame: &BodyFrame) -> Vec3 {
+        pushes(buoyant, samples, frame)
+            .iter()
+            .map(|(_, force)| *force)
+            .sum()
     }
 
     const WEIGHT: f32 = 2.0;
@@ -113,7 +148,7 @@ mod tests {
         let buoyant =
             Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)]).floating(1.0);
         let soaked = soaked(10.0, 1);
-        let force = pushes(&buoyant, &soaked, &frame(WEIGHT))[0].1;
+        let force = net_force(&buoyant, &soaked, &frame(WEIGHT));
         let weight = WEIGHT * GRAVITY;
         assert!(
             (force.y - weight).abs() < 1e-3,
@@ -126,21 +161,21 @@ mod tests {
         let buoyant =
             Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)]).floating(2.0);
         let half_in = soaked(0.0, 1);
-        let force = pushes(&buoyant, &half_in, &frame(WEIGHT))[0].1;
+        let force = net_force(&buoyant, &half_in, &frame(WEIGHT));
         assert!(
             (force.y - WEIGHT * GRAVITY).abs() < 1e-3,
             "half submerged at twice the lift balances weight"
         );
 
         let deep = soaked(10.0, 1);
-        assert!(pushes(&buoyant, &deep, &frame(WEIGHT))[0].1.y > WEIGHT * GRAVITY);
+        assert!(net_force(&buoyant, &deep, &frame(WEIGHT)).y > WEIGHT * GRAVITY);
     }
 
     #[test]
     fn a_heavy_body_never_lifts_enough_to_float() {
         let buoyant =
             Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)]).floating(0.5);
-        let force = pushes(&buoyant, &soaked(10.0, 1), &frame(WEIGHT))[0].1;
+        let force = net_force(&buoyant, &soaked(10.0, 1), &frame(WEIGHT));
         assert!(force.y < WEIGHT * GRAVITY, "it sinks, just slowly");
         assert!(force.y > 0.0, "and it still feels something");
     }
@@ -152,8 +187,12 @@ mod tests {
         let soaked = soaked(10.0, 1);
         let mut heavy = frame(WEIGHT);
         heavy.gravity_scale = 3.0;
+        let mut gentle = frame(WEIGHT);
+        gentle.gravity_scale = 1.0;
+        let ratio = net_force(&buoyant, &soaked, &heavy).y / net_force(&buoyant, &soaked, &gentle).y;
         assert!(
-            (pushes(&buoyant, &soaked, &heavy)[0].1.y - WEIGHT * GRAVITY * 3.0 * 1.5).abs() < 1e-2
+            (ratio - 3.0).abs() < 1e-3,
+            "triple the gravity is triple the lift, got {ratio}"
         );
 
         let mut weightless = frame(WEIGHT);
@@ -282,6 +321,77 @@ mod tests {
     fn an_infinite_mass_is_not_moved() {
         let buoyant = Buoyant::capsule(0.45, 0.9, 1.24);
         assert!(pushes(&buoyant, &soaked(10.0, 2), &frame(0.0)).is_empty());
+    }
+
+    #[test]
+    fn added_mass_scales_with_the_water_actually_displaced() {
+        let buoyant =
+            Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)]).floating(2.0);
+        let body = frame(WEIGHT);
+        assert_eq!(
+            added_mass(&buoyant, &soaked(f32::NEG_INFINITY, 1), &body),
+            0.0,
+            "a dry hull carries no water along"
+        );
+        assert_eq!(
+            added_mass(&ballasted(Buoyant::capsule(0.45, 0.9, 1.7)), &soaked(10.0, 2), &body),
+            0.0,
+            "a drowned hull displaces nothing this solver can see"
+        );
+
+        let half = added_mass(&buoyant, &soaked(0.0, 1), &body);
+        let deep = added_mass(&buoyant, &soaked(10.0, 1), &body);
+        assert!(half < deep, "deeper means more water to move");
+        assert!(
+            (deep - WEIGHT * 2.0 * 0.5).abs() < 1e-6,
+            "the coefficient times the displaced water, got {deep}"
+        );
+    }
+
+    #[test]
+    fn added_mass_resists_a_shove_without_stealing_the_float() {
+        let floater = || {
+            Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)]).floating(2.0)
+        };
+        let soaked = soaked(10.0, 1);
+        let body = frame(WEIGHT);
+        let bare = net_force(&floater().with_added_mass(0.0), &soaked, &body);
+        let loaded = net_force(&floater(), &soaked, &body);
+        assert!(
+            loaded.y < bare.y,
+            "the water the hull must accelerate resists the shove"
+        );
+        assert!(loaded.y > WEIGHT * GRAVITY, "and it still floats");
+    }
+
+    #[test]
+    fn added_mass_leaves_the_waterline_exactly_where_it_was() {
+        let rest = |coefficient: f32| {
+            let buoyant = Buoyant::capsule(0.45, 0.9, 1.7)
+                .with_drag(Vec3::new(0.9, 4.0, 0.9), Vec3::splat(0.15), 3.0)
+                .with_added_mass(coefficient);
+            let mass = 0.8;
+            let mut body = frame(mass);
+            let mut velocity = 0.0;
+            let dt = 1.0 / 60.0;
+            for _ in 0..600 {
+                body.velocity = Vec3::Y * velocity;
+                let mut accel = Vec3::ZERO;
+                for (_, force) in pushes(&buoyant, &soaked(0.0, buoyant.probes.len()), &body) {
+                    accel += force / mass;
+                }
+                accel.y -= GRAVITY;
+                velocity += accel.y * dt;
+                body.center.y += velocity * dt;
+            }
+            body.center.y
+        };
+        let bare = rest(0.0);
+        let loaded = rest(0.5);
+        assert!(
+            (bare - loaded).abs() < 0.02,
+            "carried water changes how hard the hull is to move, not where it floats: {bare} against {loaded}"
+        );
     }
 
     #[test]
