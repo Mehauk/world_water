@@ -51,7 +51,12 @@ const SPLASH_RADIUS: f32 = 1.6;
 const RAIN_DROP_STRENGTH: f32 = 0.015;
 const RAIN_DROP_RADIUS: f32 = 0.35;
 const RAIN_DROPS_PER_FRAME: u32 = 64;
-const MAX_OBSTACLES: usize = 4;
+const MAX_OBSTACLES: usize = 16;
+
+#[derive(Component)]
+pub struct WaveObstacle {
+    pub radius: f32,
+}
 
 const FORMAT: TextureFormat = TextureFormat::R32Float;
 const LABEL: &str = "surface_wave";
@@ -361,6 +366,7 @@ fn stamp_surface_waves(
     mut grid: ResMut<SurfaceWaveGrid>,
     mut images: ResMut<Assets<Image>>,
     boats: Query<(Entity, &Transform, Option<&Buoyant>, Option<&BuoyancyWaterSamples>)>,
+    obstacles: Query<(&Transform, &WaveObstacle)>,
     mut hull_speed: Local<HullSpeedHistory>,
     mut splash_history: Local<ProbeTracks>,
 ) {
@@ -370,6 +376,15 @@ fn stamp_surface_waves(
     let dt = time.delta_secs().min(0.1);
     grid.clear_impulse();
     grid.obstacle_count = 0;
+    for (transform, obstacle) in &obstacles {
+        let slot = grid.obstacle_count as usize;
+        if slot == MAX_OBSTACLES {
+            break;
+        }
+        let at = transform.translation;
+        grid.obstacles[slot] = Vec4::new(at.x, at.z, obstacle.radius, 0.0);
+        grid.obstacle_count += 1;
+    }
     if dt > 0.0 {
         for (entity, transform, buoyant, samples) in &boats {
             let at = transform.translation;
@@ -837,7 +852,7 @@ mod tests {
     #[test]
     fn the_wave_uniform_matches_the_shader_layout() {
         assert_eq!(SurfaceWaveSimUniform::min_size().get(), 56);
-        assert_eq!(SurfaceWaveObstacles::min_size().get(), 64);
+        assert_eq!(SurfaceWaveObstacles::min_size().get(), 256);
         assert_eq!(SurfaceWaveUniform::min_size().get(), 24);
         let source = include_str!("../shaders/water/surface_wave.wesl");
         for field in [

@@ -48,7 +48,7 @@ var sw_terrain: texture_2d<f32>;
 var<uniform> sw_terrain_field: WorldField;
 
 @group(0) @binding(10)
-var<uniform> sw_obstacles: array<vec4<f32>, 4>;
+var<uniform> sw_obstacles: array<vec4<f32>, 16>;
 
 @group(0) @binding(11)
 var sw_boundary_rw: texture_storage_2d<r32float, write>;
@@ -127,7 +127,7 @@ fn surface_wave_boundary(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (field2d_sample_r(sw_terrain, sw_terrain_field, world) > sw_sim.water_height) {
             blocked = 1.0;
         }
-        let discs = min(sw_sim.obstacle_count, 4u);
+        let discs = min(sw_sim.obstacle_count, 16u);
         for (var i: u32 = 0u; i < discs; i = i + 1u) {
             let disc = sw_obstacles[i];
             if (length(world - disc.xy) < disc.z) {

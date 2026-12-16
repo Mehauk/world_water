@@ -45,7 +45,7 @@ pub use render::mesh::{Sea, SeaRing};
 pub use render::prepass::*;
 pub use render::surface_prepass::{WaterPrepassMirror, WaterPrepassView, WaterSurfacePrepassPlugin};
 pub use render::surface_wave::{
-    SurfaceWaveGrid, SurfaceWaveGpuPlugin, SurfaceWaveSimUniform, SurfaceWaveUniform,
+    SurfaceWaveGrid, SurfaceWaveGpuPlugin, SurfaceWaveSimUniform, SurfaceWaveUniform, WaveObstacle,
 };
 pub use render::swe::{
     SWE_SPRAY_SHADER, SweField, SweFieldUniform, SweFoamUniform, SweGpuPlugin, SweParticleUniform,

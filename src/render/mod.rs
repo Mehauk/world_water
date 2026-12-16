@@ -58,6 +58,7 @@ pub const MAX_WAKES: usize = 4;
 pub const MAX_WAKE_NODES_PER_HEAD: usize = 48;
 pub const MAX_WAKE_SURGES: usize = 12;
 pub const MAX_FOAM_BODIES: usize = 4;
+pub const MAX_OBSTACLE_VOLUMES: usize = 8;
 pub const KELVIN_SLOPE: f32 = 0.354_1;
 pub const SHOAL_DEPTH: f32 = 4.0;
 pub const COAST_SHORE_ZONE: f32 = 6.0;
