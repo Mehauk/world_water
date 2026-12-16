@@ -36,6 +36,7 @@ import package::shaders::water::wave_grid::wave_grid_slope;
 const WATER_VIEW_FADE_RANGE: f32 = 60.0;
 const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
+const WATER_EDGE_COVERAGE: f32 = 0.08;
 const WATER_CONE_RIM_GAIN: f32 = 1.0;
 const WATER_CONE_RIM_WIDTH: f32 = 0.1;
 const WATER_SKY_GAIN: f32 = 1.0;
@@ -174,6 +175,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     @if(WATER_COAST) {
         edge_fade = edge_fade * smoothstep(0.0, coast_feather, geo_depth);
+    }
+    if (edge_fade <= WATER_EDGE_COVERAGE) {
+        discard;
     }
     var body_distance: f32 = 1.0e6;
     @if(WATER_BODY_FOAM) {

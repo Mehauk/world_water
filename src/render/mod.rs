@@ -920,6 +920,10 @@ impl MaterialExtension for WaterMaterialExt {
         "embedded://world_water/shaders/water/water.wesl".into()
     }
 
+    fn enable_prepass() -> bool {
+        false
+    }
+
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
