@@ -66,6 +66,7 @@ pub use simulation::foam::{WaterFoamBody, sync_body_foam};
 pub use simulation::height_capture::*;
 pub use simulation::surface_waves::*;
 pub use simulation::swe::*;
+pub use simulation::wake_height::wake_height_at;
 pub use simulation::{
     FieldUpdate, ScalarFieldUpload, scalar_field_image, scalar_field_matches,
     scalar_placeholder_image, terrain_field_image, write_scalar_field,

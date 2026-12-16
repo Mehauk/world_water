@@ -12,6 +12,7 @@ pub mod ripples;
 pub mod surface_waves;
 pub mod swe;
 pub mod wake;
+pub mod wake_height;
 
 pub use flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams, SweFloodField};
 pub use height_capture::*;
