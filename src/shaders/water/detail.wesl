@@ -81,9 +81,9 @@ fn detail_lattice(p: vec2<f32>) -> DetailCell {
         cell.c0 = vec2<i32>(i32(i) + 1, i32(j));
         cell.c1 = vec2<i32>(i32(i), i32(j) + 1);
         cell.c2 = vec2<i32>(i32(i) + 1, i32(j) + 1);
-        b0 = fx + fy - 1.0;
+        b0 = 1.0 - fy;
         b1 = 1.0 - fx;
-        b2 = 1.0 - fy;
+        b2 = fx + fy - 1.0;
     }
     let s0 = detail_smooth(b0);
     let s1 = detail_smooth(b1);
