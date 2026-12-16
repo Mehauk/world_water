@@ -1,6 +1,8 @@
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_shader_kit::shaders::math::normal::tilt_normal;
-import package::shaders::water::coast::{coast, coast_swash, coast_vert_damp, coast_wave};
+import package::shaders::water::coast::{
+    coast, coast_no_wave, coast_surge, coast_swash, coast_vert_damp, coast_wave,
+};
 import package::shaders::water::fft::{fft_vertex_displacement, fft_vertex_normal};
 import package::shaders::water::flood::{flood_depth_at, flood_fade, flood_surface_y};
 import package::shaders::water::material_data::water_body_material;
@@ -65,9 +67,15 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
     let ground_disp = terrain_height_at(displaced);
     let flood_disp = flood_depth_at(displaced);
     let disp_depth = max(max(surface_level - ground_disp, 0.0), flood_disp);
+    var lap = coast_no_wave();
+    @if(WATER_COAST) {
+        if (open_coast) {
+            lap = coast_wave(swell_rest, water.time, max(surface_level - ground_rest, flood_rest));
+        }
+    }
     var vert_damp: f32 = shore_vert_damp(min(rest_depth, disp_depth));
     @if(WATER_COAST) {
-        vert_damp = coast_vert_damp(min(rest_depth, disp_depth));
+        vert_damp = coast_surge(coast_vert_damp(min(rest_depth, disp_depth)), lap);
     }
     disp = vec3<f32>(disp.x, disp.y * vert_damp, disp.z);
     var wet_depth = flood_rest;
@@ -82,7 +90,6 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
     var lap_slope = vec2<f32>(0.0);
     @if(WATER_COAST) {
         if (open_coast) {
-            let lap = coast_wave(swell_rest, water.time, max(surface_level - ground_rest, flood_rest));
             surface_y = surface_y + coast_swash(lap);
             lap_slope = lap.slope;
         }
@@ -99,7 +106,7 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
         surface_y,
         swell_rest.y + disp.z * wet,
     );
-    let wet_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, vert_damp));
+    let wet_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, min(vert_damp, 1.0)));
     shape.normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wet_normal, wet));
     @if(WATER_COAST) {
         shape.normal = tilt_normal(shape.normal, lap_slope);

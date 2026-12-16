@@ -2,6 +2,8 @@ import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_r};
 
 const FOAM_ORBITAL: f32 = 1.6;
 const FOAM_TRAIL_RATE: f32 = 6.0;
+const FOAM_CLIFF_SLOPE: f32 = 0.45;
+const FOAM_CLIFF_GAIN: f32 = 1.5;
 
 struct FoamTrail {
     texel: f32,
@@ -65,6 +67,15 @@ fn foam_held(cell: vec2<i32>) -> f32 {
     return textureLoad(foam_field, foam_wrap(cell), 0).r;
 }
 
+fn foam_ground_face(world: vec2<f32>) -> f32 {
+    let probe = max(foam_trail.texel, 0.05);
+    let east = field2d_sample_r(foam_terrain, foam_terrain_field, world + vec2<f32>(probe, 0.0));
+    let west = field2d_sample_r(foam_terrain, foam_terrain_field, world - vec2<f32>(probe, 0.0));
+    let north = field2d_sample_r(foam_terrain, foam_terrain_field, world + vec2<f32>(0.0, probe));
+    let south = field2d_sample_r(foam_terrain, foam_terrain_field, world - vec2<f32>(0.0, probe));
+    return length(vec2<f32>(east - west, north - south)) / (2.0 * probe);
+}
+
 fn foam_wave_at(cell: vec2<i32>) -> f32 {
     return textureLoad(foam_wave, foam_wrap(cell), 0).r;
 }
@@ -114,7 +125,11 @@ fn foam_trail_generate(@builtin(global_invocation_id) gid: vec3<u32>) {
         let world = (vec2<f32>(here) + vec2<f32>(0.5)) * foam_trail.texel;
         let depth = foam_trail.water_height - field2d_sample_r(foam_terrain, foam_terrain_field, world);
         if (depth > 0.0 && depth < foam_trail.surf_depth) {
-            surf = (1.0 - depth / foam_trail.surf_depth) * length(slope) * foam_trail.surf_gain;
+            let face = smoothstep(FOAM_CLIFF_SLOPE, 2.0 * FOAM_CLIFF_SLOPE, foam_ground_face(world));
+            surf = (1.0 - depth / foam_trail.surf_depth)
+                * length(slope)
+                * foam_trail.surf_gain
+                * (1.0 + FOAM_CLIFF_GAIN * face);
         }
     }
     let rate = foam_trail.time_step * FOAM_TRAIL_RATE;

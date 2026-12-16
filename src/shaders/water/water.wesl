@@ -10,7 +10,8 @@ import bevy_shader_kit::shaders::math::normal::tilt_normal;
 import package::shaders::water::body::body_hull_distance;
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
 import package::shaders::water::coast::{
-    coast, CoastWave, coast_backwash_foam, coast_surf_foam, coast_vert_damp, coast_wave,
+    coast, coast_backwash_foam, coast_cliff_foam, coast_no_wave, coast_surf_foam, coast_surge,
+    coast_vert_damp, coast_wave,
 };
 import package::shaders::water::detail::{detail, detail_field, detail_footprint};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
@@ -79,19 +80,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     var geo_depth: f32 = water.optics.max_depth;
     var edge_fade: f32 = flood_fade(flood);
-    var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, vec2<f32>(0.0));
+    var coast_lap = coast_no_wave();
     var coast_feather: f32 = coast.feather_depth;
     var wake_damp: f32 = 1.0;
     @if(WATER_COAST) {
         let coast_ground = terrain_height_at(ctx.p.xz);
         let coast_depth = max(max(surface_level - coast_ground, 0.0), flood);
         geo_depth = max(ctx.p.y - coast_ground, 0.0);
-        wake_damp = coast_vert_damp(coast_depth);
         if (open_coast) {
             edge_fade = 1.0;
             coast_lap = coast_wave(ctx.p.xz, water.time, coast_depth);
             coast_feather = coast.feather_depth * clamp(length(terrain_gradient_at(ctx.p.xz)), WATER_COAST_SLOPE_FLOOR, WATER_COAST_SLOPE_CEILING);
         }
+        wake_damp = min(coast_surge(coast_vert_damp(coast_depth), coast_lap), 1.0);
     }
     if (!ocean_body) {
         edge_fade = flood_fade(max(flood, max(surface_level - terrain_height_at(ctx.p.xz), 0.0)));
@@ -250,6 +251,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             if (open_coast) {
                 ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern));
                 ctx.edge = max(ctx.edge, coast_backwash_foam(coast_lap, ctx.p.xz));
+                ctx.edge = max(ctx.edge, coast_cliff_foam(coast_lap, ctx.p.xz));
             }
         }
         ctx.edge = ctx.edge * edge_fade;

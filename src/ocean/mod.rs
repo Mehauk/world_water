@@ -194,6 +194,7 @@ impl SeaState {
             foam_bands: COAST_FOAM_BANDS,
             lap_scale: COAST_LAP_SCALE,
             pad0: 0.0,
+            swell_dir: self.effective_swells().dominant_direction(),
         }
     }
 

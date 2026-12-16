@@ -328,6 +328,7 @@ pub struct WaterCoast {
     pub foam_bands: f32,
     pub lap_scale: f32,
     pub pad0: f32,
+    pub swell_dir: Vec2,
 }
 
 impl Default for WaterCoast {
@@ -341,6 +342,7 @@ impl Default for WaterCoast {
             foam_bands: 0.8,
             lap_scale: 0.18,
             pad0: 0.0,
+            swell_dir: Vec2::Y,
         }
     }
 }
@@ -548,6 +550,17 @@ pub struct SwellSet {
 }
 
 impl SwellSet {
+    pub fn dominant_direction(&self) -> Vec2 {
+        let mut heading = Vec2::ZERO;
+        for wave in self.waves.iter().take(self.count as usize) {
+            heading += wave.direction * wave.amplitude;
+        }
+        if heading.length_squared() < 1.0e-8 {
+            return Vec2::Y;
+        }
+        heading.normalize()
+    }
+
     pub fn amplitude_span(&self) -> f32 {
         self.waves
             .iter()
@@ -2003,7 +2016,7 @@ mod tests {
 
     #[test]
     fn coast_uniform_matches_the_shader_layout() {
-        assert_eq!(WaterCoast::min_size().get(), 32);
+        assert_eq!(WaterCoast::min_size().get(), 40);
         let source = include_str!("../shaders/water/coast.wesl");
         for field in [
             "swash_amplitude",
@@ -2013,6 +2026,7 @@ mod tests {
             "feather_depth",
             "foam_bands",
             "lap_scale",
+            "swell_dir",
         ] {
             assert!(
                 source.contains(&format!("{field}:")),
@@ -2020,6 +2034,57 @@ mod tests {
             );
         }
         assert!(source.contains("@binding(120)"));
+    }
+
+    #[test]
+    fn the_cliff_response_mirrors_its_rust_constants() {
+        let source = include_str!("../shaders/water/coast.wesl");
+        assert!(
+            source.contains("smoothstep(COAST_CLIFF_SLOPE_LOW, COAST_CLIFF_SLOPE_HIGH"),
+            "a face only counts as a cliff once it turns up past the beach's own slope"
+        );
+        assert!(
+            source.contains("mix(damp, 1.0 + COAST_CLIFF_SURGE * wave.impact, wave.cliff)"),
+            "a cliff must hand back the wave energy the beach would have damped"
+        );
+        assert!(
+            source.contains("coast.swell_dir - 2.0 * dot(coast.swell_dir, seaward) * seaward"),
+            "the clapotis rides the swell reflected off the cliff face"
+        );
+        assert!(
+            source.contains("coast_cliff_impact(cliff, landward)"),
+            "a swell strikes a face by travelling landward, never seaward"
+        );
+        assert!(
+            source.contains("const COAST_CLIFF_STENCIL: f32 = 2.5;"),
+            "a face must be felt a whole stencil away, not one terrain texel away"
+        );
+        assert!(
+            source.contains("wave.impact * churn * lace"),
+            "impact must reach the foam once, or an oblique face foams nothing at all"
+        );
+    }
+
+    #[test]
+    fn the_cliff_faces_only_the_swell_that_runs_at_it() {
+        let mut swells = SwellSet::default();
+        swells.count = 2;
+        swells.waves[0] = SwellWave {
+            direction: Vec2::Y,
+            amplitude: 0.2,
+            ..SwellWave::default()
+        };
+        swells.waves[1] = SwellWave {
+            direction: Vec2::X,
+            amplitude: 1.0,
+            ..SwellWave::default()
+        };
+        assert!(swells.dominant_direction().angle_to(Vec2::X) < 0.3);
+    }
+
+    #[test]
+    fn a_flat_sea_still_faces_somewhere() {
+        assert_eq!(SwellSet::default().dominant_direction(), Vec2::Y);
     }
 
     #[test]

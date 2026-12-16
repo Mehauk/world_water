@@ -1,7 +1,7 @@
 import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing};
-import package::shaders::water::coast::{coast_backwash_foam, coast_wave};
+import package::shaders::water::coast::{coast_backwash_foam, coast_cliff_foam, coast_wave};
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
 import package::shaders::water::swe_grid::swe_foam_at;
 import package::shaders::water::terrain::terrain_height_at;
@@ -53,6 +53,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
             wet.water_height - ground,
         );
         aerated = max(aerated, coast_backwash_foam(lap, pbr_input.world_position.xz));
+        aerated = max(aerated, coast_cliff_foam(lap, pbr_input.world_position.xz));
     }
     let foam = (1.0 - exp(-aerated * FOAM_GAIN)) * FOAM_MAX * wetness;
     let soaked = mix(pbr_input.material.base_color.rgb, SAND_ALBEDO, sand)

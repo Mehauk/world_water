@@ -27,6 +27,15 @@ const COAST_RUNUP_SLOPE_PEAK: f32 = 0.8;
 const COAST_BACKWASH_FOAM_GAIN: f32 = 1.4;
 const COAST_BORE_FRONT_GAIN: f32 = 1.0;
 const COAST_BORE_FRONT_SHARP: f32 = 2.0;
+const COAST_CLIFF_STENCIL: f32 = 2.5;
+const COAST_CLIFF_SLOPE_LOW: f32 = 0.45;
+const COAST_CLIFF_SLOPE_HIGH: f32 = 0.90;
+const COAST_CLIFF_DEPTH: f32 = 2.5;
+const COAST_CLIFF_SURGE: f32 = 0.45;
+const COAST_CLAPOTIS_GAIN: f32 = 0.7;
+const COAST_CLAPOTIS_CHURN: f32 = 1.5;
+const COAST_CLIFF_FOAM_SCALE: f32 = 0.6;
+const COAST_CLIFF_FOAM_GAIN: f32 = 2.6;
 
 struct WaterCoast {
     swash_amplitude: f32,
@@ -37,6 +46,7 @@ struct WaterCoast {
     foam_bands: f32,
     lap_scale: f32,
     pad0: f32,
+    swell_dir: vec2<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(120)
@@ -48,7 +58,16 @@ struct CoastWave {
     phase: f32,
     skew: f32,
     gate: f32,
-    onshore: vec2<f32>,
+    seaward: vec2<f32>,
+    cliff: f32,
+    impact: f32,
+    clap: f32,
+}
+
+fn coast_no_wave() -> CoastWave {
+    return CoastWave(
+        vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, vec2<f32>(0.0), 0.0, 0.0, 0.0
+    );
 }
 
 fn coast_reach() -> f32 {
@@ -133,6 +152,58 @@ fn coast_vert_damp(rest_depth: f32) -> f32 {
     return shallow * smoothstep(-coast_reach(), COAST_LAP_DEPTH, rest_depth);
 }
 
+fn coast_face_gradient(world_xz: vec2<f32>) -> vec2<f32> {
+    let dh = vec2<f32>(
+        terrain_height_at(world_xz + vec2<f32>(COAST_CLIFF_STENCIL, 0.0))
+            - terrain_height_at(world_xz - vec2<f32>(COAST_CLIFF_STENCIL, 0.0)),
+        terrain_height_at(world_xz + vec2<f32>(0.0, COAST_CLIFF_STENCIL))
+            - terrain_height_at(world_xz - vec2<f32>(0.0, COAST_CLIFF_STENCIL)),
+    );
+    return dh / (2.0 * COAST_CLIFF_STENCIL);
+}
+
+fn coast_cliff_face(face_grad: vec2<f32>, rest_depth: f32) -> f32 {
+    let steep = smoothstep(COAST_CLIFF_SLOPE_LOW, COAST_CLIFF_SLOPE_HIGH, length(face_grad));
+    let at_the_foot = 1.0 - smoothstep(COAST_CLIFF_DEPTH, 2.0 * COAST_CLIFF_DEPTH, rest_depth);
+    return steep * at_the_foot;
+}
+
+fn coast_face_landward(face_grad: vec2<f32>) -> vec2<f32> {
+    let rise = length(face_grad);
+    if (rise <= 0.0001) {
+        return vec2<f32>(0.0);
+    }
+    return face_grad / rise;
+}
+
+fn coast_cliff_impact(cliff: f32, landward: vec2<f32>) -> f32 {
+    return cliff * max(dot(coast.swell_dir, landward), 0.0);
+}
+
+fn coast_reflected_travel(seaward: vec2<f32>) -> vec2<f32> {
+    return coast.swell_dir - 2.0 * dot(coast.swell_dir, seaward) * seaward;
+}
+
+fn coast_clapotis(world_xz: vec2<f32>, time: f32, depth: f32, travel: vec2<f32>) -> vec3<f32> {
+    let k = coast_wavenumber(depth);
+    let phase = k * dot(world_xz, travel) - coast_omega() * time;
+    return vec3<f32>(-k * travel.x * cos(phase), -sin(phase), -k * travel.y * cos(phase));
+}
+
+fn coast_surge(damp: f32, wave: CoastWave) -> f32 {
+    return mix(damp, 1.0 + COAST_CLIFF_SURGE * wave.impact, wave.cliff);
+}
+
+fn coast_cliff_foam(wave: CoastWave, world_xz: vec2<f32>) -> f32 {
+    let churn = pow(max(wave.clap, 0.0), COAST_CLAPOTIS_CHURN);
+    let lace = mix(COAST_RIB_FLOOR, 1.0, value_noise_2d(world_xz * COAST_CLIFF_FOAM_SCALE));
+    return clamp(
+        wave.impact * churn * lace * COAST_CLIFF_FOAM_GAIN * coast.foam_bands,
+        0.0,
+        1.0,
+    );
+}
+
 fn coast_lap_band(rest_depth: f32) -> f32 {
     let in_land = smoothstep(-coast_reach(), 0.0, rest_depth);
     let off_sea = 1.0 - smoothstep(COAST_LAP_DEPTH, COAST_SHORE_ZONE, rest_depth);
@@ -153,19 +224,28 @@ fn coast_wave(world_xz: vec2<f32>, time: f32, rest_depth: f32) -> CoastWave {
     let band = coast_lap_band(rest_depth);
     let skew = coast_break_skew(rest_depth);
     let gate = coast_backwash_gate(rest_depth);
-    let onshore = -grad / rise;
-    let dphase = coast_wavenumber(depth) * onshore + COAST_WOBBLE * 0.4 * cos(wobble_arg);
-    let wave_slope = coast.swash_amplitude * band * coast_runup_slope(phase, skew, gate) * dphase;
-    return CoastWave(wave_slope, band, phase, skew, gate, onshore);
+    let seaward = -grad / rise;
+    let dphase = coast_wavenumber(depth) * seaward + COAST_WOBBLE * 0.4 * cos(wobble_arg);
+    let face_grad = coast_face_gradient(world_xz);
+    let cliff = coast_cliff_face(face_grad, rest_depth);
+    let landward = coast_face_landward(face_grad);
+    let impact = coast_cliff_impact(cliff, landward);
+    let clap = coast_clapotis(world_xz, time, depth, coast_reflected_travel(-landward));
+    let swell_surge = COAST_CLAPOTIS_GAIN * coast.swash_amplitude * impact;
+    let lap_slope = coast.swash_amplitude * band * coast_runup_slope(phase, skew, gate) * dphase;
+    let wave_slope = lap_slope + swell_surge * clap.xz;
+    return CoastWave(wave_slope, band, phase, skew, gate, seaward, cliff, impact, clap.y);
 }
 
 fn coast_swash(wave: CoastWave) -> f32 {
-    return coast.swash_amplitude * wave.band * coast_runup(wave.phase, wave.skew, wave.gate);
+    let lap = coast.swash_amplitude * wave.band * coast_runup(wave.phase, wave.skew, wave.gate);
+    let standing = COAST_CLAPOTIS_GAIN * coast.swash_amplitude * wave.impact * wave.clap;
+    return lap + standing;
 }
 
 fn coast_backwash_foam(wave: CoastWave, world_xz: vec2<f32>) -> f32 {
-    let along = dot(world_xz, wave.onshore);
-    let across = dot(world_xz, vec2<f32>(-wave.onshore.y, wave.onshore.x));
+    let along = dot(world_xz, wave.seaward);
+    let across = dot(world_xz, vec2<f32>(-wave.seaward.y, wave.seaward.x));
     let rib = value_noise_2d(vec2<f32>(across * COAST_RIB_STRETCH, along * COAST_RIB_SCALE));
     let rate = coast_runup_slope(wave.phase, wave.skew, wave.gate) / COAST_RUNUP_SLOPE_PEAK;
     let draining = pow(max(-rate, 0.0), 1.5);
