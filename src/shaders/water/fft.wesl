@@ -11,6 +11,7 @@ fn fft_frame(time: f32, period: f32, frames: u32) -> vec3<f32> {
 }
 
 const FFT_TILE_TEXELS: f32 = 128.0;
+const FFT_VERTEX_TEXEL_STEPS: f32 = 2.0;
 
 fn fft_swell_atten(cam_dist: f32) -> f32 {
     return 1.0 - smoothstep(fft.swell_fade_start, fft.swell_fade_end, cam_dist);
@@ -24,7 +25,7 @@ fn fft_vertex_lod(tile_size: f32, edge_len: f32) -> f32 {
     if (edge_len <= 0.0) {
         return 0.0;
     }
-    return max(log2(edge_len * FFT_TILE_TEXELS / tile_size), 0.0);
+    return max(log2(edge_len * FFT_VERTEX_TEXEL_STEPS * FFT_TILE_TEXELS / tile_size), 0.0);
 }
 
 fn fft_sample_vertex_layer(

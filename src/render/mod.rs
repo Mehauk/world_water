@@ -598,6 +598,8 @@ pub fn nyquist_wave_damp(wavelength: f32, edge_len: f32) -> f32 {
     smoothstep(2.0 * edge_len, 4.0 * edge_len, wavelength)
 }
 
+pub const FFT_VERTEX_TEXEL_STEPS: f32 = 2.0;
+
 pub fn clipmap_edge_length(base_step: f32, world: Vec2, viewer: Vec2) -> f32 {
     if base_step <= 0.0 {
         return 0.0;
@@ -1718,13 +1720,30 @@ mod tests {
             "the shader must know the baked tile resolution to pick a mip"
         );
         assert!(
-            source.contains("max(log2(edge_len * FFT_TILE_TEXELS / tile_size), 0.0)"),
+            source.contains(&format!(
+                "const FFT_VERTEX_TEXEL_STEPS: f32 = {FFT_VERTEX_TEXEL_STEPS:.1};"
+            )),
+            "the shader must know how wide a mip texel has to be to survive the mesh"
+        );
+        assert!(
+            source.contains(
+                "max(log2(edge_len * FFT_VERTEX_TEXEL_STEPS * FFT_TILE_TEXELS / tile_size), 0.0)"
+            ),
             "the mip must track the ring's vertex spacing"
         );
         assert!(
             source.contains("fft_sample_vertex_layer(fft_swell_displacement")
                 && source.contains("fft_sample_vertex_layer(fft_chop_displacement"),
             "both vertex bands must go through the mip-selected sampler"
+        );
+    }
+
+    #[test]
+    fn a_ring_never_samples_chop_finer_than_twice_its_own_step() {
+        assert!(
+            FFT_VERTEX_TEXEL_STEPS >= 2.0,
+            "a mesh step only carries a wave twice as long, so the sampled texel must span at \
+             least two steps or the ring aliases it and disagrees with its finer neighbour"
         );
     }
 
