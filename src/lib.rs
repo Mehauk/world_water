@@ -33,8 +33,8 @@ pub use ocean::hex_tiling::*;
 pub use ocean::lean::*;
 pub use ocean::quality::{PassBudget, WaterQuality, WaterQualityConfig, vram_bytes};
 pub use ocean::{
-    DyeBand, SeaState, SeaViewer, coast_phase_at, terrain_gradient, weather_gains,
-    weather_strengths,
+    DyeBand, SeaState, SeaViewer, coast_phase_at, coast_swash_at, sea_surface_offset,
+    terrain_gradient, weather_gains, weather_strengths,
 };
 pub use query::{
     WaterQuery, WaterSample, beer_lambert, light_shaft_intensity, submerged_at,
