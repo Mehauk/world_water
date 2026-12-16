@@ -19,6 +19,8 @@ pub struct HullRide {
     pub roll: f32,
     pub roll_rate: f32,
     pub dry_level: f32,
+    pub helm_trim: f32,
+    pub helm_heel: f32,
 }
 
 impl Default for HullRide {
@@ -31,6 +33,8 @@ impl Default for HullRide {
             roll: 0.0,
             roll_rate: 0.0,
             dry_level: 0.0,
+            helm_trim: 0.0,
+            helm_heel: 0.0,
         }
     }
 }
@@ -130,7 +134,7 @@ pub fn settle_hulls(
         let (pitch, pitch_rate) = spring(
             ride.pitch,
             ride.pitch_rate,
-            wanted_pitch,
+            wanted_pitch + ride.helm_trim,
             dt,
             PITCH_STIFFNESS,
             PITCH_DAMPING,
@@ -138,7 +142,7 @@ pub fn settle_hulls(
         let (roll, roll_rate) = spring(
             ride.roll,
             ride.roll_rate,
-            wanted_roll,
+            wanted_roll + ride.helm_heel,
             dt,
             ROLL_STIFFNESS,
             ROLL_DAMPING,
@@ -323,6 +327,40 @@ mod tests {
         let buoyant = Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.6, 1.0)]);
         let samples = BuoyancyWaterSamples::default();
         assert_eq!(float_height(&buoyant, &samples, -0.1), -0.1);
+    }
+
+    #[test]
+    fn the_helm_leans_the_hull_on_top_of_the_sea() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(16),
+            ))
+            .add_systems(FixedUpdate, settle_hulls);
+        let (buoyant, samples) = hull_handed(0.0, 0.0, 0.0, 0.0);
+        let hull = app
+            .world_mut()
+            .spawn((
+                buoyant,
+                samples,
+                HullRide {
+                    helm_trim: -0.1,
+                    helm_heel: 0.2,
+                    ..default()
+                },
+                Transform::default(),
+            ))
+            .id();
+        for _ in 0..600 {
+            app.update();
+        }
+
+        let ride = app.world().get::<HullRide>(hull).unwrap();
+        assert!(
+            (ride.pitch + 0.1).abs() < 1e-2 && (ride.roll - 0.2).abs() < 1e-2,
+            "the helm's own lean settles in beside the water's: {:?}",
+            (ride.pitch, ride.roll)
+        );
     }
 
     #[test]
