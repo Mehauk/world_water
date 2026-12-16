@@ -28,8 +28,7 @@ use bevy_shader_kit::compute::{
 use crate::boat::{Boat, HULL_BEAM, HULL_LENGTH};
 use crate::buoyancy::Buoyant;
 use crate::ocean::forcing::{SurfaceForcing, next_unit};
-use crate::ocean::quality::{WaterQuality, WaterQualityConfig};
-use crate::render::mesh::ring_step;
+use crate::ocean::quality::WaterQualityConfig;
 use crate::simulation::SurfaceWaveParams;
 use crate::simulation::write_scalar_field;
 use crate::{SeaState, SeaViewer, WaterMaterial, WaterSurface};
@@ -42,10 +41,6 @@ pub const WAVE_GRID_SPONGE: f32 = 10.0;
 pub const WAVE_GRID_SPONGE_DAMP: f32 = 0.85;
 pub const WAVE_GRID_FADE: f32 = 0.15;
 pub const WAVE_GRID_WORKGROUP: u32 = 8;
-
-pub fn surface_wave_max_resolution() -> usize {
-    (WAVE_GRID_DOMAIN / ring_step(0)).floor() as usize
-}
 
 const BOW_STAMP_PER_SPEED: f32 = 0.075;
 const BOW_STAMP_RADIUS: f32 = 1.2;
@@ -315,9 +310,7 @@ fn prepare_surface_wave_grid(
     let Some(quality) = quality else {
         return;
     };
-    let size = quality
-        .surface_wave_resolution
-        .min(surface_wave_max_resolution());
+    let size = quality.surface_wave_resolution;
     if size == 0 {
         grid.enabled = false;
         return;
@@ -970,20 +963,5 @@ mod tests {
             SurfaceWaveGrid::default().material_uniform(),
             SurfaceWaveUniform::default()
         );
-    }
-
-    #[test]
-    fn the_wave_grid_never_outruns_the_mesh() {
-        for tier in [WaterQuality::Mobile, WaterQuality::Console, WaterQuality::Pc] {
-            let requested = WaterQualityConfig::tier(tier).surface_wave_resolution;
-            let size = requested.min(surface_wave_max_resolution());
-            assert!(
-                WAVE_GRID_DOMAIN / size as f32 >= ring_step(0),
-                "tier {tier:?} samples the grid at {:.3} m but the finest sea ring is {} m, \
-                 so its ripples alias into mesh spikes",
-                WAVE_GRID_DOMAIN / size as f32,
-                ring_step(0)
-            );
-        }
     }
 }

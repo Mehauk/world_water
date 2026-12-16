@@ -37,8 +37,8 @@ use crate::ocean::fft::{
 };
 use crate::ocean::gpu_fft::FftCascade;
 use crate::render::mesh::{
-    CLIPMAP_RINGS, HOLE_AXES, HOLE_SHIFT, HOLE_VARIANTS, Sea, SeaRing, SeaRingHole,
-    build_water_clipmap_ring, hole_variant, ring_step,
+    CLIPMAP_BASE_STEP, CLIPMAP_RINGS, CLIPMAP_RING_CELLS, HOLE_AXES, HOLE_SHIFT, HOLE_VARIANTS,
+    Sea, SeaRing, SeaRingHole, build_water_clipmap_ring, hole_variant,
 };
 use crate::simulation::{scalar_placeholder_image, terrain_sampler};
 
@@ -214,7 +214,7 @@ pub struct WaterParams {
     pub wave_energy: f32,
     pub refraction: f32,
     pub optics: WaterOptics,
-    pub swell_edge_length: f32,
+    pub clipmap_base_step: f32,
     pub reflection_sphere_on: f32,
     pub ocean_body: f32,
     pub ssr_steps: f32,
@@ -235,7 +235,7 @@ impl Default for WaterParams {
             wave_energy: 0.35,
             refraction: 0.35,
             optics: WaterOptics::default(),
-            swell_edge_length: 0.0,
+            clipmap_base_step: 0.0,
             reflection_sphere_on: 0.0,
             ocean_body: 0.0,
             ssr_steps: 16.0,
@@ -546,6 +546,14 @@ pub fn nyquist_wave_damp(wavelength: f32, edge_len: f32) -> f32 {
     smoothstep(2.0 * edge_len, 4.0 * edge_len, wavelength)
 }
 
+pub fn clipmap_edge_length(base_step: f32, world: Vec2, viewer: Vec2) -> f32 {
+    if base_step <= 0.0 {
+        return 0.0;
+    }
+    let footprint = (world - viewer).abs().max_element();
+    (footprint / (CLIPMAP_RING_CELLS / 2) as f32).max(base_step)
+}
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct WaterMaterialKey {
     pub foam: bool,
@@ -789,7 +797,7 @@ impl WaterMaterialExt {
         } = self;
         *params = WaterParams {
             water_height: params.water_height,
-            swell_edge_length: params.swell_edge_length,
+            clipmap_base_step: params.clipmap_base_step,
             ocean_body: params.ocean_body,
             reflection_sphere: params.reflection_sphere,
             reflection_sphere_on: params.reflection_sphere_on,
@@ -1124,9 +1132,9 @@ pub(crate) fn setup_water_surface(
         },
     };
     let ring_materials: Vec<Handle<WaterMaterial>> = (0..CLIPMAP_RINGS)
-        .map(|ring| {
+        .map(|_| {
             let mut material = template.clone();
-            material.extension.params.swell_edge_length = ring_step(ring);
+            material.extension.params.clipmap_base_step = CLIPMAP_BASE_STEP;
             water_materials.add(material)
         })
         .collect();
@@ -1669,19 +1677,18 @@ mod tests {
     }
 
     #[test]
-    fn the_vertex_mip_ramp_spans_exactly_one_clipmap_ring() {
-        use crate::render::mesh::CLIPMAP_RING_CELLS;
-        let source = include_str!("../shaders/water/fft.wesl");
+    fn the_shader_mirrors_the_clipmap_band_limit() {
+        let source = include_str!("../shaders/water/swell_types.wesl");
         assert!(
             source.contains(&format!(
-                "const FFT_RING_HALF_CELLS: f32 = {:.1};",
+                "const CLIPMAP_RING_HALF_CELLS: f32 = {:.1};",
                 (CLIPMAP_RING_CELLS / 2) as f32
             )),
-            "the mip ramp must reach the next ring's mip exactly at the ring edge"
+            "the band limit must ramp across exactly one clipmap ring"
         );
         assert!(
-            source.contains("base + smoothstep(FFT_RING_BLEND, 1.0, outer)"),
-            "the mip must blend across the ring boundary instead of stepping"
+            source.contains("max(footprint / CLIPMAP_RING_HALF_CELLS, base_step)"),
+            "the band limit must follow the vertex's own distance to the viewer, not its ring"
         );
     }
 
@@ -2357,7 +2364,42 @@ mod tests {
     }
 
     #[test]
-    fn every_sea_ring_carries_its_own_edge_length() {
+    fn the_vertex_band_limit_is_continuous_across_ring_borders() {
+        use crate::render::mesh::ring_step;
+        let east = |distance: f32| clipmap_edge_length(CLIPMAP_BASE_STEP, Vec2::new(distance, 0.0), Vec2::ZERO);
+        assert_eq!(
+            clipmap_edge_length(CLIPMAP_BASE_STEP, Vec2::ZERO, Vec2::ZERO),
+            CLIPMAP_BASE_STEP,
+            "the ring a viewer stands in keeps the base step"
+        );
+        assert_eq!(
+            clipmap_edge_length(0.0, Vec2::new(500.0, 0.0), Vec2::ZERO),
+            0.0,
+            "an inland surface is not a clipmap and must not band-limit"
+        );
+        for ring in 0..CLIPMAP_RINGS {
+            let step = ring_step(ring);
+            assert!(
+                (east(32.0 * step) - step).abs() < 1.0e-6,
+                "ring {ring} must band-limit to its own spacing at its outer border"
+            );
+            if ring > 0 {
+                assert!(
+                    (east(16.0 * step) - ring_step(ring - 1)).abs() < 1.0e-6,
+                    "ring {ring} must meet the finer ring at that ring's spacing"
+                );
+            }
+        }
+        let mut previous = 0.0;
+        for metre in 0..2000 {
+            let edge = east(metre as f32 * 0.25);
+            assert!(edge >= previous - 1.0e-6, "the band limit must never shrink");
+            previous = edge;
+        }
+    }
+
+    #[test]
+    fn every_sea_ring_carries_the_clipmap_base_step() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(SeaState::default())
@@ -2382,19 +2424,22 @@ mod tests {
             "each ring owns its own material"
         );
         let materials = app.world().resource::<Assets<WaterMaterial>>();
-        for (ring, handle) in handles.iter().enumerate() {
+        for handle in handles.iter() {
             let material = materials.get(handle).expect("the ring material");
             assert!(
-                (material.extension.params.swell_edge_length - ring_step(ring as u32)).abs()
-                    < 1.0e-6,
-                "ring {ring} must damp swells at its own vertex spacing"
+                (material.extension.params.clipmap_base_step - CLIPMAP_BASE_STEP).abs() < 1.0e-6,
+                "every ring derives its own step from the base, so none carries its own constant"
             );
         }
-        assert_eq!(nyquist_wave_damp(40.0, ring_step(0)), 1.0);
+        assert_eq!(nyquist_wave_damp(40.0, ring_step_of(0)), 1.0);
         assert!(
-            nyquist_wave_damp(40.0, ring_step(CLIPMAP_RINGS - 1)) < 1.0e-3,
+            nyquist_wave_damp(40.0, ring_step_of(CLIPMAP_RINGS - 1)) < 1.0e-3,
             "a swell a coarse ring cannot resolve has to be filtered out"
         );
+    }
+
+    fn ring_step_of(ring: u32) -> f32 {
+        crate::render::mesh::ring_step(ring)
     }
 
     #[test]

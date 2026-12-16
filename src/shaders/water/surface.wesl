@@ -5,7 +5,9 @@ import package::shaders::water::fft::{fft_vertex_displacement, fft_vertex_normal
 import package::shaders::water::flood::{flood_depth_at, flood_fade, flood_surface_y};
 import package::shaders::water::material_data::water_body_material;
 import package::shaders::water::terrain::{terrain_height_at, terrain_spill_at};
-import package::shaders::water::swell_types::{shore_horiz_damp, shore_vert_damp, swell_normal, swell_offset};
+import package::shaders::water::swell_types::{
+    clipmap_edge_length, shore_horiz_damp, shore_vert_damp, swell_normal, swell_offset,
+};
 import package::shaders::water::swells::swells;
 import package::shaders::water::types::water;
 import package::shaders::water::vt::{vt_bound_body_id, vt_bound_height, vt_live};
@@ -41,15 +43,16 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
     let rest_depth = max(max(surface_level - ground_rest, 0.0), flood_rest);
     var disp = vec3<f32>(0.0);
     var wave_normal = vec3<f32>(0.0, 1.0, 0.0);
+    let edge_len = clipmap_edge_length(water.clipmap_base_step, swell_rest, view.world_position.xz);
     @if(WATER_FFT) {
         let fft_dist = length(swell_rest - view.world_position.xz);
-        disp = fft_vertex_displacement(swell_rest, water.time, fft_dist, water.swell_edge_length) * fft_weight;
-        wave_normal = mix(vec3<f32>(0.0, 1.0, 0.0), fft_vertex_normal(swell_rest, water.time, fft_dist, water.swell_edge_length), fft_weight);
+        disp = fft_vertex_displacement(swell_rest, water.time, fft_dist, edge_len) * fft_weight;
+        wave_normal = mix(vec3<f32>(0.0, 1.0, 0.0), fft_vertex_normal(swell_rest, water.time, fft_dist, edge_len), fft_weight);
     }
     @if(!WATER_FFT) {
         let swell_atten = 1.0 - smoothstep(32.0, 60.0, length(swell_rest - view.world_position.xz));
-        disp = swell_offset(swells, swell_rest, water.time, water.swell_edge_length) * swell_atten;
-        wave_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time, water.swell_edge_length), swell_atten));
+        disp = swell_offset(swells, swell_rest, water.time, edge_len) * swell_atten;
+        wave_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time, edge_len), swell_atten));
     }
     disp = vec3<f32>(disp.x * ocean_waves, disp.y * ocean_waves, disp.z * ocean_waves);
     wave_normal = mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, ocean_waves);

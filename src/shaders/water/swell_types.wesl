@@ -1,5 +1,6 @@
 const SWELL_TAU: f32 = 6.28318530718;
 const SWELL_SHOAL_DEPTH: f32 = 4.0;
+const CLIPMAP_RING_HALF_CELLS: f32 = 32.0;
 
 struct SwellWave {
     direction: vec2<f32>,
@@ -32,6 +33,14 @@ fn nyquist_wave_damp(wavelength: f32, edge_len: f32) -> f32 {
         return 1.0;
     }
     return smoothstep(2.0 * edge_len, 4.0 * edge_len, wavelength);
+}
+
+fn clipmap_edge_length(base_step: f32, world_xz: vec2<f32>, viewer_xz: vec2<f32>) -> f32 {
+    if (base_step <= 0.0) {
+        return 0.0;
+    }
+    let footprint = max(abs(world_xz.x - viewer_xz.x), abs(world_xz.y - viewer_xz.y));
+    return max(footprint / CLIPMAP_RING_HALF_CELLS, base_step);
 }
 
 fn swell_phase(wave: SwellWave, p: vec2<f32>, time: f32) -> f32 {
