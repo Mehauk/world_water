@@ -23,6 +23,21 @@ const SKY_GLOW_POWER: f32 = 10.0;
 const SKY_GLOW_GAIN: f32 = 1.0;
 const SKY_DOWN_HORIZON_WEIGHT: f32 = 0.7;
 const SKY_DOWN_GAIN: f32 = 0.9;
+const RADIANCE_SANITY_MAX: f32 = 1.0e12;
+
+fn finite_radiance(radiance: vec3<f32>) -> vec3<f32> {
+    var clean = radiance;
+    if (!(clean.r >= 0.0 && clean.r <= RADIANCE_SANITY_MAX)) {
+        clean.r = 0.0;
+    }
+    if (!(clean.g >= 0.0 && clean.g <= RADIANCE_SANITY_MAX)) {
+        clean.g = 0.0;
+    }
+    if (!(clean.b >= 0.0 && clean.b <= RADIANCE_SANITY_MAX)) {
+        clean.b = 0.0;
+    }
+    return clean;
+}
 
 fn sky_downwelling(optics: WaterOptics) -> vec3<f32> {
     return mix(optics.sky_zenith, optics.sky_horizon, SKY_DOWN_HORIZON_WEIGHT) * SKY_DOWN_GAIN;
