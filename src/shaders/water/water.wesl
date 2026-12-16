@@ -109,7 +109,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         lean_cov = field.cov;
     }
     @if(WATER_FFT) {
-        let fft_s = fft_surface(in.uv, water.time);
+        let fft_s = fft_surface(ctx.p.xz, water.time);
         ctx.detail = ctx.detail * fft_s.w;
         ctx.slope = ctx.slope + fft_s.xy * body_material.waves.fft;
         ctx.fft_foam = fft_s.z * body_material.waves.fft;
