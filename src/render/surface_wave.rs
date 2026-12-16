@@ -26,9 +26,10 @@ use bevy_shader_kit::compute::{
 };
 
 use crate::boat::{Boat, HULL_BEAM, HULL_LENGTH};
-use crate::buoyancy::Buoyant;
+use crate::buoyancy::{BuoyancyWaterSamples, Buoyant};
 use crate::ocean::forcing::{SurfaceForcing, next_unit};
 use crate::ocean::quality::WaterQualityConfig;
+use crate::render::splash::{ProbeTracks, hull_splash};
 use crate::simulation::SurfaceWaveParams;
 use crate::simulation::write_scalar_field;
 use crate::{SeaState, SeaViewer, WaterMaterial, WaterSurface};
@@ -46,7 +47,6 @@ const BOW_STAMP_PER_SPEED: f32 = 0.075;
 const BOW_STAMP_RADIUS: f32 = 1.2;
 const STERN_STAMP_SHARE: f32 = 0.8;
 const SPLASH_STAMP_PER_SPEED: f32 = 0.3;
-const SPLASH_FALL_SPEED: f32 = 0.3;
 const SPLASH_RADIUS: f32 = 1.6;
 const RAIN_DROP_STRENGTH: f32 = 0.015;
 const RAIN_DROP_RADIUS: f32 = 0.35;
@@ -356,8 +356,9 @@ fn stamp_surface_waves(
     forcing: Res<SurfaceForcing>,
     mut grid: ResMut<SurfaceWaveGrid>,
     mut images: ResMut<Assets<Image>>,
-    boats: Query<(Entity, &Transform, Option<&Buoyant>)>,
-    mut hull_history: Local<HashMap<Entity, (Vec2, f32)>>,
+    boats: Query<(Entity, &Transform, Option<&Buoyant>, Option<&BuoyancyWaterSamples>)>,
+    mut hull_history: Local<HashMap<Entity, Vec2>>,
+    mut splash_history: Local<ProbeTracks>,
 ) {
     if grid.size == 0 {
         return;
@@ -366,17 +367,13 @@ fn stamp_surface_waves(
     grid.clear_impulse();
     grid.obstacle_count = 0;
     if dt > 0.0 {
-        for (entity, transform, buoyant) in &boats {
+        for (entity, transform, buoyant, samples) in &boats {
             let at = transform.translation;
             let speed = hull_history
                 .get(&entity)
-                .map(|(last, _)| last.distance(at.xz()) / dt)
+                .map(|last| last.distance(at.xz()) / dt)
                 .unwrap_or(0.0);
-            let sink = hull_history
-                .get(&entity)
-                .map(|(_, last_y)| (at.y - last_y) / dt)
-                .unwrap_or(0.0);
-            hull_history.insert(entity, (at.xz(), at.y));
+            hull_history.insert(entity, at.xz());
             let slot = grid.obstacle_count as usize;
             if slot < MAX_OBSTACLES {
                 grid.obstacles[slot] = Vec4::new(at.x, at.z, HULL_BEAM * 0.6, 0.0);
@@ -390,8 +387,23 @@ fn stamp_surface_waves(
                 grid.splat(bow.xz(), BOW_STAMP_RADIUS, strength);
                 grid.splat(stern.xz(), BOW_STAMP_RADIUS, -strength * STERN_STAMP_SHARE);
             }
-            if buoyant.is_some() && sink < -SPLASH_FALL_SPEED {
-                grid.splat(at.xz(), SPLASH_RADIUS, sink * SPLASH_STAMP_PER_SPEED * dt);
+            if let (Some(buoyant), Some(samples)) = (buoyant, samples) {
+                let slaps = hull_splash(
+                    &mut splash_history,
+                    entity,
+                    buoyant,
+                    samples,
+                    at,
+                    transform.rotation,
+                    dt,
+                );
+                for splash in slaps {
+                    grid.splat(
+                        splash.at,
+                        SPLASH_RADIUS,
+                        -splash.speed * SPLASH_STAMP_PER_SPEED * dt,
+                    );
+                }
             }
         }
     }

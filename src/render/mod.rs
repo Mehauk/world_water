@@ -47,6 +47,7 @@ pub mod mesh;
 pub mod prepass;
 pub mod surface_prepass;
 pub mod surface_wave;
+pub mod splash;
 pub mod swe;
 
 pub const MAX_RIPPLES: usize = 32;

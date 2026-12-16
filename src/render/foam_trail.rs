@@ -24,11 +24,13 @@ use bevy_shader_kit::compute::{
 };
 
 use crate::boat::{Boat, HULL_LENGTH};
+use crate::buoyancy::{BuoyancyWaterSamples, Buoyant};
 use crate::ocean::forcing::SurfaceForcing;
 use crate::ocean::quality::WaterQualityConfig;
 use crate::render::surface_wave::{
     SurfaceWaveGrid, SurfaceWaveUniform, WAVE_GRID_FADE, WAVE_GRID_WORKGROUP,
 };
+use crate::render::splash::{ProbeTracks, hull_splash};
 use crate::simulation::scalar_placeholder_image;
 use crate::simulation::{scalar_field_image, write_scalar_field};
 use crate::{WaterMaterial, WaterSurface};
@@ -52,7 +54,6 @@ const HULL_FOAM_PER_SPEED: f32 = 0.12;
 const HULL_FOAM_RADIUS: f32 = 0.9;
 const HULL_FOAM_NODES: usize = 5;
 const FOAM_TRAIL_SPLASH_GAIN: f32 = 3.0;
-const FOAM_TRAIL_SPLASH_FALL: f32 = 0.3;
 const MAX_FOAM_DT: f32 = 0.1;
 const STABLE_DIFFUSION: f32 = 0.24;
 
@@ -274,8 +275,9 @@ fn stamp_foam_trails(
     time: Res<Time>,
     mut grid: ResMut<FoamTrailGrid>,
     mut images: ResMut<Assets<Image>>,
-    boats: Query<(Entity, &Transform), With<Boat>>,
-    mut hull_history: Local<HashMap<Entity, (Vec2, f32)>>,
+    boats: Query<(Entity, &Transform, Option<&Buoyant>, Option<&BuoyancyWaterSamples>), With<Boat>>,
+    mut hull_history: Local<HashMap<Entity, Vec2>>,
+    mut splash_history: Local<ProbeTracks>,
 ) {
     if grid.size == 0 {
         return;
@@ -286,14 +288,12 @@ fn stamp_foam_trails(
     if dt <= 0.0 {
         return;
     }
-    for (entity, transform) in &boats {
+    for (entity, transform, buoyant, samples) in &boats {
         let at = transform.translation;
-        let last = hull_history.insert(entity, (at.xz(), at.y));
-        let Some((previous, previous_y)) = last else {
+        let Some(previous) = hull_history.insert(entity, at.xz()) else {
             continue;
         };
         let speed = previous.distance(at.xz()) / dt;
-        let sink = (at.y - previous_y) / dt;
         let forward = (transform.rotation * Vec3::Z).xz();
         let bow = at.xz() + forward * (HULL_LENGTH * 0.5);
         let stern = at.xz() - forward * (HULL_LENGTH * 0.5);
@@ -308,8 +308,23 @@ fn stamp_foam_trails(
                 );
             }
         }
-        if sink < -FOAM_TRAIL_SPLASH_FALL {
-            grid.splat(at.xz(), STERN_FOAM_RADIUS, -sink * FOAM_TRAIL_SPLASH_GAIN * dt);
+        if let (Some(buoyant), Some(samples)) = (buoyant, samples) {
+            let slaps = hull_splash(
+                &mut splash_history,
+                entity,
+                buoyant,
+                samples,
+                at,
+                transform.rotation,
+                dt,
+            );
+            for splash in slaps {
+                grid.splat(
+                    splash.at,
+                    STERN_FOAM_RADIUS,
+                    splash.speed * FOAM_TRAIL_SPLASH_GAIN * dt,
+                );
+            }
         }
     }
     if let Some(mut image) = images.get_mut(&grid.source) {
