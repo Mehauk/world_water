@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
@@ -27,6 +25,7 @@ use crate::boat::{Boat, HULL_LENGTH};
 use crate::buoyancy::{BuoyancyWaterSamples, Buoyant};
 use crate::ocean::forcing::SurfaceForcing;
 use crate::ocean::quality::WaterQualityConfig;
+use crate::render::hull_speed::HullSpeedHistory;
 use crate::render::surface_wave::{
     SurfaceWaveGrid, SurfaceWaveUniform, WAVE_GRID_FADE, WAVE_GRID_WORKGROUP,
 };
@@ -276,7 +275,7 @@ fn stamp_foam_trails(
     mut grid: ResMut<FoamTrailGrid>,
     mut images: ResMut<Assets<Image>>,
     boats: Query<(Entity, &Transform, Option<&Buoyant>, Option<&BuoyancyWaterSamples>), With<Boat>>,
-    mut hull_history: Local<HashMap<Entity, Vec2>>,
+    mut hull_speed: Local<HullSpeedHistory>,
     mut splash_history: Local<ProbeTracks>,
 ) {
     if grid.size == 0 {
@@ -290,10 +289,7 @@ fn stamp_foam_trails(
     }
     for (entity, transform, buoyant, samples) in &boats {
         let at = transform.translation;
-        let Some(previous) = hull_history.insert(entity, at.xz()) else {
-            continue;
-        };
-        let speed = previous.distance(at.xz()) / dt;
+        let speed = hull_speed.track(entity, at.xz(), dt);
         let forward = (transform.rotation * Vec3::Z).xz();
         let bow = at.xz() + forward * (HULL_LENGTH * 0.5);
         let stern = at.xz() - forward * (HULL_LENGTH * 0.5);

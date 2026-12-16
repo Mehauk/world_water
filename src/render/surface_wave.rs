@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::f32::consts::PI;
 
 use bevy::{
@@ -29,6 +28,7 @@ use crate::boat::{Boat, HULL_BEAM, HULL_LENGTH};
 use crate::buoyancy::{BuoyancyWaterSamples, Buoyant};
 use crate::ocean::forcing::{SurfaceForcing, next_unit};
 use crate::ocean::quality::WaterQualityConfig;
+use crate::render::hull_speed::HullSpeedHistory;
 use crate::render::splash::{ProbeTracks, hull_splash};
 use crate::simulation::SurfaceWaveParams;
 use crate::simulation::write_scalar_field;
@@ -209,6 +209,10 @@ impl SurfaceWaveGrid {
         self.impulse_data.iter_mut().for_each(|value| *value = 0.0);
     }
 
+    pub fn impulse(&self) -> &[f32] {
+        &self.impulse_data
+    }
+
     pub fn splat(&mut self, world: Vec2, radius: f32, amount: f32) {
         if self.size == 0 || amount == 0.0 || radius <= 0.0 {
             return;
@@ -357,7 +361,7 @@ fn stamp_surface_waves(
     mut grid: ResMut<SurfaceWaveGrid>,
     mut images: ResMut<Assets<Image>>,
     boats: Query<(Entity, &Transform, Option<&Buoyant>, Option<&BuoyancyWaterSamples>)>,
-    mut hull_history: Local<HashMap<Entity, Vec2>>,
+    mut hull_speed: Local<HullSpeedHistory>,
     mut splash_history: Local<ProbeTracks>,
 ) {
     if grid.size == 0 {
@@ -369,11 +373,7 @@ fn stamp_surface_waves(
     if dt > 0.0 {
         for (entity, transform, buoyant, samples) in &boats {
             let at = transform.translation;
-            let speed = hull_history
-                .get(&entity)
-                .map(|last| last.distance(at.xz()) / dt)
-                .unwrap_or(0.0);
-            hull_history.insert(entity, at.xz());
+            let speed = hull_speed.track(entity, at.xz(), dt);
             let slot = grid.obstacle_count as usize;
             if slot < MAX_OBSTACLES {
                 grid.obstacles[slot] = Vec4::new(at.x, at.z, HULL_BEAM * 0.6, 0.0);
