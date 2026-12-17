@@ -42,6 +42,7 @@ const WATER_CONE_RIM_WIDTH: f32 = 0.1;
 const WATER_SKY_GAIN: f32 = 1.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 const WATER_SSS_GAIN: f32 = 0.5;
+const WATER_MIRROR_SSR_FLOOR: f32 = 0.01;
 const FOAM_TRAIL_LACE_FLOOR: f32 = 0.45;
 
 @fragment
@@ -98,6 +99,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     if (!ocean_body) {
         edge_fade = flood_fade(max(flood, max(surface_level - terrain_height_at(ctx.p.xz), 0.0)));
     }
+    if (edge_fade <= WATER_EDGE_COVERAGE) {
+        discard;
+    }
 
     ctx.detail = vec2<f32>(0.0);
     ctx.ripple = vec2<f32>(0.0);
@@ -122,9 +126,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         ctx.ripple = ripple_slope(ctx.p.xz, water.time);
         ctx.slope = ctx.slope + ctx.ripple * water.ripple_normal;
     }
-    ctx.slope = ctx.slope + wave_grid_slope(ctx.p.xz) * ocean_waves;
-    let wake = wake_effects(ctx.p.xz, water.time);
-    ctx.slope = ctx.slope + wake.yz * wake_damp * ocean_waves;
+    var wake = vec4<f32>(0.0);
+    if (ocean_waves > 0.0) {
+        ctx.slope = ctx.slope + wave_grid_slope(ctx.p.xz);
+        wake = wake_effects(ctx.p.xz, water.time);
+        ctx.slope = ctx.slope + wake.yz * wake_damp;
+    }
     @if(WATER_COAST) {
         ctx.slope = ctx.slope + coast_lap.slope;
     }
@@ -254,11 +261,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         @if(WATER_OBSTACLE_FOAM) {
             ctx.edge = max(ctx.edge, body_contact_mask(obstacle_distance));
         }
-        ctx.pattern = foam_web(ctx.p.xz, water.time);
-        ctx.edge = max(
-            ctx.edge,
-            foam_advected_at(ctx.p.xz) * mix(FOAM_TRAIL_LACE_FLOOR, 1.0, ctx.pattern) * ocean_waves,
-        );
+        ctx.pattern = 0.0;
+        if (ctx.view_fade > 0.0) {
+            let advected = foam_advected_at(ctx.p.xz) * ocean_waves;
+            var lace = ctx.edge > 0.0 || advected > 0.0;
+            @if(WATER_COAST) {
+                lace = lace || open_coast;
+            }
+            if (lace) {
+                ctx.pattern = foam_web(ctx.p.xz, water.time);
+            }
+            ctx.edge = max(ctx.edge, advected * mix(FOAM_TRAIL_LACE_FLOOR, 1.0, ctx.pattern));
+        }
         @if(WATER_COAST) {
             if (open_coast) {
                 ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern));
@@ -311,8 +325,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         var mirror = underwater_reflection(pbr_input.V, pbr_input.N, water.optics.max_depth, water.optics) * (1.0 + net);
         @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {
             window = snell_window_scene(in.position, ctx.p, pbr_input.V, pbr_input.N, water.optics);
-            let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);
-            mirror = mix(mirror, ssr.rgb, ssr.a);
+            if (tir > WATER_MIRROR_SSR_FLOOR) {
+                let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);
+                mirror = mix(mirror, ssr.rgb, ssr.a);
+            }
         }
         let through = mix(window, mirror, tir) + water.optics.sky_horizon * cone_rim * WATER_CONE_RIM_GAIN;
         out.color = vec4<f32>(mix(out.color.rgb, through, edge_fade), edge_fade);
@@ -339,11 +355,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         let eye = reflection_eye(view.world_position, ctx.p, pbr_input.V, water_body_reflection_sphere(body_material, water.reflection_sphere), water_body_reflection_enabled(body_material, water.reflection_sphere_on));
         let sky = sky_reflection(eye, pbr_input.N, water.optics);
         var mirror = sky * WATER_SKY_GAIN;
-        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {
-            let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);
-            mirror = mix(mirror, ssr.rgb, ssr.a);
-        }
         let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);
+        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {
+            if (mirror_weight > WATER_MIRROR_SSR_FLOOR) {
+                let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);
+                mirror = mix(mirror, ssr.rgb, ssr.a);
+            }
+        }
         out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);
     }
 

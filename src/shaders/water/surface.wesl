@@ -46,21 +46,22 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
     var disp = vec3<f32>(0.0);
     var wave_normal = vec3<f32>(0.0, 1.0, 0.0);
     let edge_len = clipmap_edge_length(water.clipmap_base_step, swell_rest, view.world_position.xz);
-    @if(WATER_FFT) {
-        let fft_dist = length(swell_rest - view.world_position.xz);
-        disp = fft_vertex_displacement(swell_rest, water.time, fft_dist, edge_len) * fft_weight;
-        wave_normal = mix(vec3<f32>(0.0, 1.0, 0.0), fft_vertex_normal(swell_rest, water.time, fft_dist, edge_len), fft_weight);
+    if (ocean_waves > 0.0) {
+        @if(WATER_FFT) {
+            let fft_dist = length(swell_rest - view.world_position.xz);
+            disp = fft_vertex_displacement(swell_rest, water.time, fft_dist, edge_len) * fft_weight;
+            wave_normal = mix(vec3<f32>(0.0, 1.0, 0.0), fft_vertex_normal(swell_rest, water.time, fft_dist, edge_len), fft_weight);
+        }
+        @if(!WATER_FFT) {
+            let swell_atten = 1.0 - smoothstep(32.0, 60.0, length(swell_rest - view.world_position.xz));
+            disp = swell_offset(swells, swell_rest, water.time, edge_len) * swell_atten;
+            wave_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time, edge_len), swell_atten));
+        }
+        wave_normal = mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, ocean_waves);
+        let wake = wake_effects(swell_rest, water.time);
+        disp = vec3<f32>(disp.x, disp.y + wake.x, disp.z);
+        disp = vec3<f32>(disp.x, disp.y + wave_grid_height(swell_rest), disp.z);
     }
-    @if(!WATER_FFT) {
-        let swell_atten = 1.0 - smoothstep(32.0, 60.0, length(swell_rest - view.world_position.xz));
-        disp = swell_offset(swells, swell_rest, water.time, edge_len) * swell_atten;
-        wave_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time, edge_len), swell_atten));
-    }
-    disp = vec3<f32>(disp.x * ocean_waves, disp.y * ocean_waves, disp.z * ocean_waves);
-    wave_normal = mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, ocean_waves);
-    let wake = wake_effects(swell_rest, water.time);
-    disp = vec3<f32>(disp.x, disp.y + wake.x * ocean_waves, disp.z);
-    disp = vec3<f32>(disp.x, disp.y + wave_grid_height(swell_rest) * ocean_waves, disp.z);
     let horiz_damp = shore_horiz_damp(rest_depth);
     disp = vec3<f32>(disp.x * horiz_damp, disp.y, disp.z * horiz_damp);
     let displaced = swell_rest + disp.xz;
