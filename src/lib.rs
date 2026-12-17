@@ -113,6 +113,20 @@ pub trait SeaBed {
     fn texel(&self) -> Vec2;
 }
 
+impl<T: SeaBed + ?Sized> SeaBed for std::sync::Arc<T> {
+    fn ground_height(&self, x: f32, z: f32) -> f32 {
+        (**self).ground_height(x, z)
+    }
+
+    fn spill_height(&self, x: f32, z: f32) -> f32 {
+        (**self).spill_height(x, z)
+    }
+
+    fn texel(&self) -> Vec2 {
+        (**self).texel()
+    }
+}
+
 pub struct WaterPlugin;
 
 impl Plugin for WaterPlugin {
