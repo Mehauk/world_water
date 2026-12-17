@@ -33,6 +33,7 @@ const WATER_CONE_RIM_WIDTH: f32 = 0.1;
 const WATER_SKY_GAIN: f32 = 1.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 const WATER_SSS_GAIN: f32 = 0.5;
+const FRONT_NORMAL_MIN_FACING: f32 = 0.02;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -105,6 +106,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let swell_tilt = length(pbr_input.N.xz);
     let facing_slope = select(-ctx.slope, ctx.slope, front);
     pbr_input.N = tilt_normal(pbr_input.N, facing_slope);
+    if (front) {
+        let ndv = dot(pbr_input.N, pbr_input.V);
+        if (ndv < FRONT_NORMAL_MIN_FACING) {
+            pbr_input.N = normalize(pbr_input.N + (FRONT_NORMAL_MIN_FACING - ndv) * pbr_input.V);
+        }
+    }
 
     ctx.depth = water.optics.max_depth;
     var optical_depth: f32 = water.optics.max_depth;

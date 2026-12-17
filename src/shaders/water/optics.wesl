@@ -21,7 +21,7 @@ const WATER_F0: f32 = 0.02;
 const SKY_HORIZON_POWER: f32 = 1.0;
 const SKY_GLOW_POWER: f32 = 10.0;
 const SKY_GLOW_GAIN: f32 = 1.0;
-const SKY_DOWN_DAMP: f32 = 0.35;
+const SKY_REFLECTION_MIN_HEIGHT: f32 = 0.12;
 const SKY_DOWN_HORIZON_WEIGHT: f32 = 0.7;
 const SKY_DOWN_GAIN: f32 = 0.9;
 
@@ -51,9 +51,12 @@ fn water_volume_in_scatter(
 }
 
 fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
-    let ray = reflect(-view_dir, normal);
+    var ray = reflect(-view_dir, normal);
+    if (ray.y < 0.0) {
+        ray = normalize(vec3<f32>(ray.x, SKY_REFLECTION_MIN_HEIGHT, ray.z));
+    }
     let glow_tint = optics.sun_illuminance * SKY_GLOW_GAIN;
-    let sky = sky_radiance(
+    return sky_radiance(
         ray,
         optics.sky_zenith,
         optics.sky_horizon,
@@ -62,8 +65,6 @@ fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -
         SKY_HORIZON_POWER,
         SKY_GLOW_POWER,
     );
-    let damp = mix(SKY_DOWN_DAMP, 1.0, smoothstep(-0.4, 0.0, ray.y));
-    return sky * damp;
 }
 
 fn sky_reflectance(normal: vec3<f32>, view_dir: vec3<f32>) -> f32 {
