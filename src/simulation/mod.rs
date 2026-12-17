@@ -5,18 +5,12 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
-pub mod flood;
 pub mod foam;
-pub mod height_capture;
 pub mod ripples;
 pub mod surface_waves;
-pub mod swe;
 pub mod wake;
 
-pub use flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams, SweFloodField};
-pub use height_capture::*;
 pub use surface_waves::*;
-pub use swe::*;
 
 pub(crate) fn terrain_sampler() -> ImageSampler {
     ImageSampler::Descriptor(ImageSamplerDescriptor {

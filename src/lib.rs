@@ -19,8 +19,6 @@ pub use simulation::wake;
 
 include!("generated_shaders.rs");
 
-pub use bodies::flow_edit::{FlowBrush, FlowEdit, FlowEditLayer, FlowGrid, FlowSpline};
-pub use bodies::lbm_bake::*;
 pub use bodies::vt::*;
 pub use bodies::{
     BodyOverrideChannels, LocalReflectionSphere, MAX_WATER_BODY_MATERIALS, OceanExclusionZone,
@@ -52,11 +50,8 @@ pub use render::{
     flip_material_flag, nyquist_wave_damp, shore_vert_damp, water_blueprint,
     water_shader_defs,
 };
-pub use simulation::flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams, SweFloodField};
 pub use simulation::foam::{WaterFoamBody, sync_body_foam};
-pub use simulation::height_capture::*;
 pub use simulation::surface_waves::*;
-pub use simulation::swe::*;
 pub use simulation::{
     FieldUpdate, ScalarFieldUpload, scalar_field_image, scalar_field_matches,
     scalar_placeholder_image, terrain_field_image, write_scalar_field,
