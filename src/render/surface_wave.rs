@@ -782,25 +782,18 @@ fn run_surface_wave(
     let Some(bind_groups) = state.bind_groups.as_ref() else {
         return;
     };
-    let groups = [groups_for(data.sim.size, WAVE_GRID_WORKGROUP), 1, 1];
+    let side = groups_for(data.sim.size, WAVE_GRID_WORKGROUP);
+    let groups = [side, side, 1];
 
-    let mut scrolled = begin_encoder(&device, LABEL);
+    let mut frame = begin_encoder(&device, LABEL);
     {
-        let mut pass = begin_pass(&mut scrolled, LABEL);
+        let mut pass = begin_pass(&mut frame, LABEL);
         dispatch_into(&mut pass, pipelines[0], &bind_groups[0], groups);
         dispatch_into(&mut pass, pipelines[1], &bind_groups[1], groups);
-    }
-    let mut stamped = begin_encoder(&device, LABEL);
-    {
-        let mut pass = begin_pass(&mut stamped, LABEL);
         dispatch_into(&mut pass, pipelines[2], &bind_groups[2], groups);
-    }
-    let mut stepped = begin_encoder(&device, LABEL);
-    {
-        let mut pass = begin_pass(&mut stepped, LABEL);
         dispatch_into(&mut pass, pipelines[3], &bind_groups[3], groups);
     }
-    queue.submit([scrolled.finish(), stamped.finish(), stepped.finish()]);
+    queue.submit([frame.finish()]);
     state.cleared_once = true;
 }
 

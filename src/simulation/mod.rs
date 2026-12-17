@@ -8,6 +8,7 @@ use bevy::{
 pub mod flood;
 pub mod foam;
 pub mod height_capture;
+pub mod obstacles;
 pub mod ripples;
 pub mod surface_waves;
 pub mod swe;

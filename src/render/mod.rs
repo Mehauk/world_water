@@ -628,6 +628,7 @@ pub struct WaterMaterialKey {
     pub optics: bool,
     pub ripples: bool,
     pub body_foam: bool,
+    pub obstacle_foam: bool,
     pub detail: bool,
     pub dye: bool,
     pub caustics: bool,
@@ -644,6 +645,7 @@ impl From<&WaterMaterialExt> for WaterMaterialKey {
             optics: ext.optics,
             ripples: ext.ripples,
             body_foam: ext.body_foam,
+            obstacle_foam: ext.obstacle_foam,
             detail: ext.detail,
             dye: ext.dye,
             caustics: ext.caustics,
@@ -661,6 +663,7 @@ pub fn water_shader_defs(key: &WaterMaterialKey) -> Vec<ShaderDefVal> {
         ShaderDefVal::Bool("WATER_OPTICS".into(), key.optics),
         ShaderDefVal::Bool("WATER_RIPPLES".into(), key.ripples),
         ShaderDefVal::Bool("WATER_BODY_FOAM".into(), key.body_foam),
+        ShaderDefVal::Bool("WATER_OBSTACLE_FOAM".into(), key.obstacle_foam),
         ShaderDefVal::Bool("WATER_DETAIL".into(), key.detail),
         ShaderDefVal::Bool("WATER_DYE".into(), key.dye),
         ShaderDefVal::Bool("WATER_CAUSTICS".into(), key.caustics),
@@ -696,6 +699,10 @@ pub struct WaterMaterialExt {
     pub body_volumes: [SdfVolume; MAX_FOAM_BODIES],
     #[texture(104, dimension = "3d", sample_type = "float", filterable = false)]
     pub body_sdf: Handle<Image>,
+    #[uniform(137)]
+    pub obstacle_volumes: [SdfVolume; MAX_OBSTACLE_VOLUMES],
+    #[texture(138, dimension = "3d", sample_type = "float", filterable = false)]
+    pub obstacle_sdf: Handle<Image>,
     #[uniform(105)]
     pub detail_settings: WaterDetail,
     #[uniform(106)]
@@ -761,6 +768,7 @@ pub struct WaterMaterialExt {
     pub optics: bool,
     pub ripples: bool,
     pub body_foam: bool,
+    pub obstacle_foam: bool,
     pub detail: bool,
     pub dye: bool,
     pub caustics: bool,
@@ -778,6 +786,8 @@ impl Default for WaterMaterialExt {
             swells: default(),
             body_volumes: [SdfVolume::default(); MAX_FOAM_BODIES],
             body_sdf: default(),
+            obstacle_volumes: [SdfVolume::default(); MAX_OBSTACLE_VOLUMES],
+            obstacle_sdf: default(),
             detail_settings: default(),
             dye_settings: default(),
             caustics_settings: default(),
@@ -812,6 +822,7 @@ impl Default for WaterMaterialExt {
             optics: true,
             ripples: true,
             body_foam: false,
+            obstacle_foam: false,
             detail: true,
             dye: true,
             caustics: true,
@@ -855,6 +866,9 @@ impl WaterMaterialExt {
             optics,
             ripples,
             body_foam,
+            obstacle_foam,
+            obstacle_volumes,
+            obstacle_sdf,
             detail,
             dye,
             caustics,
@@ -899,6 +913,9 @@ impl WaterMaterialExt {
         *optics = sea.optics;
         *ripples = sea.ripples;
         *body_foam = sea.body_foam;
+        *obstacle_foam = sea.obstacle_foam;
+        *obstacle_volumes = sea.obstacle_volumes;
+        *obstacle_sdf = sea.obstacle_sdf.clone();
         *detail = sea.detail;
         *dye = sea.dye;
         *caustics = sea.caustics;
@@ -1191,6 +1208,7 @@ pub(crate) fn setup_water_surface(
             dye_settings: sea_state.dye,
             caustics_settings: sea_state.caustics,
             body_sdf: empty_sdf_image(&mut images),
+            obstacle_sdf: empty_sdf_image(&mut images),
             terrain_height: placeholder_terrain_image(&mut images),
             flood_depth: scalar_placeholder_image(&mut images, 1.0),
             surface_wave: scalar_placeholder_image(&mut images, 0.0),
@@ -1203,16 +1221,12 @@ pub(crate) fn setup_water_surface(
             ..default()
         },
     };
-    let ring_materials: Vec<Handle<WaterMaterial>> = (0..CLIPMAP_RINGS)
-        .map(|_| {
-            let mut material = template.clone();
-            material.extension.params.clipmap_base_step = CLIPMAP_BASE_STEP;
-            water_materials.add(material)
-        })
-        .collect();
+    let mut material = template.clone();
+    material.extension.params.clipmap_base_step = CLIPMAP_BASE_STEP;
+    let sea_material = water_materials.add(material);
     commands.insert_resource(WaterSurface {
-        material: ring_materials[0].clone(),
-        ring_materials: ring_materials[1..].to_vec(),
+        material: sea_material.clone(),
+        ring_materials: vec![],
     });
     commands.insert_resource(FftWaterTextures {
         ready: false,
@@ -1231,7 +1245,7 @@ pub(crate) fn setup_water_surface(
             Sea,
             SeaRing(ring),
             Transform::from_xyz(0.0, sea_state.sea_level, 0.0),
-            MeshMaterial3d(ring_materials[ring as usize].clone()),
+            MeshMaterial3d(sea_material.clone()),
             NotShadowCaster,
         );
         if ring == 0 {
@@ -1267,6 +1281,7 @@ pub struct WaterPlaceholders {
     pub distance_pool: Handle<Image>,
     pub material_pool: Handle<Image>,
     pub body_sdf: Handle<Image>,
+    pub obstacle_sdf: Handle<Image>,
     pub swell_stack: Handle<Image>,
 }
 
@@ -1304,6 +1319,7 @@ pub fn create_water_placeholders(images: &mut Assets<Image>) -> WaterPlaceholder
         distance_pool: vt_placeholder_image(images, TextureFormat::R32Float),
         material_pool: vt_placeholder_image(images, TextureFormat::Rg32Float),
         body_sdf: empty_sdf_image(images),
+        obstacle_sdf: empty_sdf_image(images),
         swell_stack: images.add(fft_placeholder_image()),
     }
 }
@@ -1326,6 +1342,9 @@ pub(crate) fn bind_water_placeholders(
         }
         if extension.body_sdf == Handle::default() {
             extension.body_sdf = holder.body_sdf.clone();
+        }
+        if extension.obstacle_sdf == Handle::default() {
+            extension.obstacle_sdf = holder.obstacle_sdf.clone();
         }
         if extension.swell_displacement == Handle::default() {
             extension.swell_displacement = holder.swell_stack.clone();
@@ -2670,7 +2689,7 @@ mod tests {
     }
 
     #[test]
-    fn every_sea_ring_carries_the_clipmap_base_step() {
+    fn every_sea_ring_shares_one_clipmap_material() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(SeaState::default())
@@ -2683,25 +2702,26 @@ mod tests {
 
         let handles: Vec<Handle<WaterMaterial>> = app
             .world()
-            .resource::<WaterSurface>()
-            .all()
-            .cloned()
+            .iter_entities()
+            .filter(|entity| entity.get::<Sea>().is_some())
+            .filter_map(|entity| entity.get::<MeshMaterial3d<WaterMaterial>>())
+            .map(|bound| bound.0.clone())
             .collect();
         assert_eq!(handles.len(), CLIPMAP_RINGS as usize);
         let unique: std::collections::HashSet<_> = handles.iter().collect();
         assert_eq!(
             unique.len(),
-            handles.len(),
-            "each ring owns its own material"
+            1,
+            "one material serves every ring, so a frame dirties it once"
         );
         let materials = app.world().resource::<Assets<WaterMaterial>>();
-        for handle in handles.iter() {
-            let material = materials.get(handle).expect("the ring material");
-            assert!(
-                (material.extension.params.clipmap_base_step - CLIPMAP_BASE_STEP).abs() < 1.0e-6,
-                "every ring derives its own step from the base, so none carries its own constant"
-            );
-        }
+        let material = materials
+            .get(handles.first().expect("a ring material"))
+            .expect("the ring material");
+        assert!(
+            (material.extension.params.clipmap_base_step - CLIPMAP_BASE_STEP).abs() < 1.0e-6,
+            "every ring derives its own step from the base, so none carries its own constant"
+        );
         assert_eq!(nyquist_wave_damp(40.0, ring_step_of(0)), 1.0);
         assert!(
             nyquist_wave_damp(40.0, ring_step_of(CLIPMAP_RINGS - 1)) < 1.0e-3,

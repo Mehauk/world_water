@@ -90,6 +90,7 @@ impl Plugin for WaterSurfacePrepassPlugin {
             return;
         };
         render_app
+            .init_resource::<WaterPrepassBindings>()
             .add_systems(RenderStartup, init_prepass_sampler)
             .add_systems(
                 Render,
@@ -215,10 +216,13 @@ fn sync_prepass_cameras(
     mut commands: Commands,
     mut state: ResMut<WaterPrepassState>,
     mains: Query<
-        (Entity, &Camera, &GlobalTransform, &Projection),
+        (Entity, &Camera, &GlobalTransform, &Projection, &UnderwaterPostProcess),
         (With<UnderwaterPostProcess>, Without<WaterPrepassCamera>),
     >,
-    mut prepass: Query<(&mut Transform, &mut Projection), With<WaterPrepassCamera>>,
+    mut prepass: Query<
+        (&mut Camera, &mut Transform, &mut Projection),
+        With<WaterPrepassCamera>,
+    >,
 ) {
     let stale: Vec<(Entity, Entity)> = state
         .cameras
@@ -230,7 +234,7 @@ fn sync_prepass_cameras(
         commands.entity(entity).despawn();
         state.cameras.remove(&main);
     }
-    for (main, camera, transform, projection) in &mains {
+    for (main, camera, transform, projection, underwater) in &mains {
         let Some(&entity) = state.cameras.get(&main) else {
             let spawned = commands
                 .spawn((
@@ -238,6 +242,7 @@ fn sync_prepass_cameras(
                     Camera3d::default(),
                     Camera {
                         order: camera.order - 1,
+                        is_active: underwater.enabled != 0,
                         clear_color: ClearColorConfig::Custom(Color::srgba(0.0, 0.0, 0.0, 0.0)),
                         ..default()
                     },
@@ -254,10 +259,13 @@ fn sync_prepass_cameras(
             state.cameras.insert(main, spawned);
             continue;
         };
-        let Ok((mut prepass_transform, mut prepass_projection)) = prepass.get_mut(entity) else {
+        let Ok((mut prepass_camera, mut prepass_transform, mut prepass_projection)) =
+            prepass.get_mut(entity)
+        else {
             continue;
         };
         let (_, rotation, translation) = transform.to_scale_rotation_translation();
+        prepass_camera.is_active = underwater.enabled != 0;
         prepass_transform.translation = translation;
         prepass_transform.rotation = rotation;
         *prepass_projection = (*projection).clone();
@@ -318,6 +326,11 @@ fn sync_prepass_view_handles(
     }
 }
 
+#[derive(Resource, Default)]
+struct WaterPrepassBindings {
+    bound: HashMap<Entity, (AssetId<Image>, UVec2, AssetId<Image>, UVec2)>,
+}
+
 #[derive(Resource)]
 struct WaterPrepassSampler(Sampler);
 
@@ -330,6 +343,7 @@ fn init_prepass_sampler(mut commands: Commands, device: Res<RenderDevice>) {
 
 fn prepare_prepass_bind_groups(
     mut commands: Commands,
+    mut cache: ResMut<WaterPrepassBindings>,
     views: Query<(Entity, &WaterPrepassView)>,
     images: Res<RenderAssets<GpuImage>>,
     pipeline_cache: Res<PipelineCache>,
@@ -337,12 +351,23 @@ fn prepare_prepass_bind_groups(
     sampler: Res<WaterPrepassSampler>,
 ) {
     let descriptor = water_prepass_extra_layout();
+    let live: Vec<Entity> = views.iter().map(|(entity, _)| entity).collect();
+    cache.bound.retain(|entity, _| live.contains(entity));
     for (entity, view) in &views {
         let (Some(surface), Some(terrain)) =
             (images.get(&view.surface), images.get(&view.terrain))
         else {
             continue;
         };
+        let key = (
+            view.surface.id(),
+            UVec2::new(surface.texture.width(), surface.texture.height()),
+            view.terrain.id(),
+            UVec2::new(terrain.texture.width(), terrain.texture.height()),
+        );
+        if cache.bound.get(&entity) == Some(&key) {
+            continue;
+        }
         let layout = pipeline_cache.get_bind_group_layout(&descriptor);
         let bind_group = device.create_bind_group(
             Some("water surface prepass bind group"),
@@ -353,6 +378,7 @@ fn prepare_prepass_bind_groups(
                 &terrain.texture_view,
             )),
         );
+        cache.bound.insert(entity, key);
         commands
             .entity(entity)
             .insert(PostProcessExtraBindGroup::<UnderwaterPostProcess>::new(bind_group));

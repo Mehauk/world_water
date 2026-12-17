@@ -7,7 +7,7 @@ import bevy_pbr::render::view_transformations::{depth_ndc_to_view_z, frag_coord_
 import bevy_pbr::prepass::utils::prepass_depth;
 import bevy_shader_kit::shaders::math::falloff::view_distance_fade;
 import bevy_shader_kit::shaders::math::normal::tilt_normal;
-import package::shaders::water::body::body_hull_distance;
+import package::shaders::water::body::{body_hull_distance, obstacle_hull_distance};
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
 import package::shaders::water::coast::{
     coast, coast_backwash_foam, coast_cliff_foam, coast_no_wave, coast_surf_foam, coast_surge,
@@ -180,10 +180,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         discard;
     }
     var body_distance: f32 = 1.0e6;
+    var obstacle_distance: f32 = 1.0e6;
     @if(WATER_BODY_FOAM) {
         if (ocean_waves > 0.5) {
             body_distance = body_hull_distance(ctx.p);
         }
+    }
+    @if(WATER_OBSTACLE_FOAM) {
+        obstacle_distance = obstacle_hull_distance(ctx.p);
+        body_distance = min(body_distance, obstacle_distance);
     }
     var tir: f32 = 0.0;
     var cone_rim: f32 = 0.0;
@@ -245,6 +250,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         ctx.edge = max(ctx.edge, crest_foam(swell_tilt));
         @if(WATER_BODY_FOAM) {
             ctx.edge = max(ctx.edge, body_contact_mask(body_distance));
+        }
+        @if(WATER_OBSTACLE_FOAM) {
+            ctx.edge = max(ctx.edge, body_contact_mask(obstacle_distance));
         }
         ctx.pattern = foam_web(ctx.p.xz, water.time);
         ctx.edge = max(

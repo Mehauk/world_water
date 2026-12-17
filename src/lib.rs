@@ -55,7 +55,8 @@ pub use render::{
     COAST_BORE_SHARPNESS, COAST_BREAK_DEPTH, COAST_BACKWASH_DEPTH, COAST_BACKWASH_GAIN,
     COAST_BACKWASH_LAG, COAST_CREST_SKEW, COAST_GRAVITY, COAST_LAP_DEPTH, COAST_SHOAL_FLOOR,
     COAST_SHORE_ZONE, COAST_SLOPE_CEILING, COAST_SLOPE_FLOOR, COAST_WOBBLE, FftWaterParams,
-    KELVIN_SLOPE, MAX_RIPPLES, MAX_SWELLS, MAX_WAKES, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD,
+    KELVIN_SLOPE, MAX_OBSTACLE_VOLUMES, MAX_RIPPLES, MAX_SWELLS, MAX_WAKES, MAX_WAKE_NODES,
+    MAX_WAKE_NODES_PER_HEAD,
     MAX_WAKE_SURGES, MENISCUS_BAND_SCALE, MIN_MENISCUS_BAND, RippleSet, RippleWave, SHOAL_DEPTH,
     SwellSet,
     SwellWave, UnderwaterPostProcess, WakeHead, WakeNode, WakeSet, WakeSurge, WaterCaustics,
@@ -65,8 +66,14 @@ pub use render::{
     water_shader_defs,
 };
 pub use simulation::flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams, SweFloodField};
-pub use simulation::foam::{WaterFoamBody, sync_body_foam};
+pub use simulation::foam::{
+    ObstacleField, ObstacleVolume, WaterFoamBody, sync_body_foam, sync_obstacle_foam,
+};
 pub use simulation::height_capture::*;
+pub use simulation::obstacles::{
+    OBSTACLE_BAND, OBSTACLE_GAP, OBSTACLE_MARGIN, OBSTACLE_TEXEL, OBSTACLE_TRI_MARGIN,
+    ObstacleAtlas, ObstacleBody, build_obstacle_atlas,
+};
 pub use simulation::surface_waves::*;
 pub use simulation::swe::*;
 pub use simulation::wake_height::wake_height_at;
@@ -135,6 +142,7 @@ impl Plugin for WaterPlugin {
                     render::mesh::align_sea_ring_holes,
                     render::sync_water_params,
                     simulation::foam::sync_body_foam,
+                    simulation::foam::sync_obstacle_foam,
                 )
                     .chain(),
             );

@@ -704,24 +704,17 @@ fn run_foam_trail(
     let Some(bind_groups) = state.bind_groups.as_ref() else {
         return;
     };
-    let groups = [groups_for(data.trail.size, WAVE_GRID_WORKGROUP), 1, 1];
+    let side = groups_for(data.trail.size, WAVE_GRID_WORKGROUP);
+    let groups = [side, side, 1];
 
-    let mut whipped = begin_encoder(&device, LABEL);
+    let mut frame = begin_encoder(&device, LABEL);
     {
-        let mut pass = begin_pass(&mut whipped, LABEL);
+        let mut pass = begin_pass(&mut frame, LABEL);
         dispatch_into(&mut pass, pipelines[0], &bind_groups[0], groups);
-    }
-    let mut carried = begin_encoder(&device, LABEL);
-    {
-        let mut pass = begin_pass(&mut carried, LABEL);
         dispatch_into(&mut pass, pipelines[1], &bind_groups[1], groups);
-    }
-    let mut spread = begin_encoder(&device, LABEL);
-    {
-        let mut pass = begin_pass(&mut spread, LABEL);
         dispatch_into(&mut pass, pipelines[2], &bind_groups[2], groups);
     }
-    queue.submit([whipped.finish(), carried.finish(), spread.finish()]);
+    queue.submit([frame.finish()]);
 }
 
 pub struct FoamTrailGpuPlugin;

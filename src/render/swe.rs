@@ -27,7 +27,7 @@ use bevy::{
     shader::Shader,
 };
 
-use bevy_shader_kit::WorldField;
+use bevy_shader_kit::{PostProcessPassSet, WorldField};
 use bevy_shader_kit::compute::{
     begin_encoder, begin_pass, bind_group, dispatch_into, encode_uniform, groups_for,
     queue_compute, sampled_2d_unfilterable, storage, storage_2d_write, storage_read, uniform,
@@ -1699,7 +1699,9 @@ impl Plugin for SweGpuPlugin {
             .add_systems(Render, run_swe.in_set(RenderSystems::PrepareResources))
             .add_systems(
                 Core3d,
-                draw_swe_spray.in_set(Core3dSystems::EarlyPostProcess),
+                draw_swe_spray
+                    .in_set(Core3dSystems::EarlyPostProcess)
+                    .before(PostProcessPassSet),
             );
     }
 }
