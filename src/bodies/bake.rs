@@ -28,6 +28,76 @@ impl WaterBakeSpec {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ChannelObstacle {
+    Boulder { center: Vec2, radius: f32 },
+    Sandbar { center: Vec2, radius: f32, crest: f32 },
+}
+
+impl ChannelObstacle {
+    pub fn center(&self) -> Vec2 {
+        match self {
+            ChannelObstacle::Boulder { center, .. } => *center,
+            ChannelObstacle::Sandbar { center, .. } => *center,
+        }
+    }
+
+    pub fn radius(&self) -> f32 {
+        match self {
+            ChannelObstacle::Boulder { radius, .. } => *radius,
+            ChannelObstacle::Sandbar { radius, .. } => *radius,
+        }
+    }
+
+    fn covers(&self, world: Vec2) -> bool {
+        world.distance(self.center()) <= self.radius()
+    }
+
+    fn flow_at(&self, base: Vec2, world: Vec2) -> Vec2 {
+        let speed = base.length();
+        if speed <= 1e-6 {
+            return base;
+        }
+        let direction = base / speed;
+        let offset = world - self.center();
+        let radius = self.radius();
+        let reach = radius * 2.5;
+        let distance = offset.length();
+        if distance >= reach {
+            return base;
+        }
+        let radial = offset / distance.max(1e-3);
+        let around_axis = radial.perp();
+        let side = if direction.dot(around_axis) >= 0.0 { 1.0 } else { -1.0 };
+        let around = around_axis * side;
+        let near = 1.0 - falloff(radius, reach, distance);
+        let flank = direction.dot(around_axis).abs();
+        let across = 1.0 - falloff(0.0, radius, offset.dot(direction.perp()).abs());
+        let downstream = offset.dot(direction);
+        let wake = if downstream > 0.0 { across * (1.0 - falloff(0.0, reach, downstream)) } else { 0.0 };
+        let stagnation =
+            if downstream < 0.0 { across * (1.0 - falloff(0.0, reach, -downstream)) } else { 0.0 };
+        let dir = direction.lerp(around, near * flank).normalize_or_zero();
+        let gain = (1.0
+            + FLANK_GAIN * near * flank
+            - WAKE_SLOWDOWN * wake
+            - STAGNATION_SLOWDOWN * stagnation)
+            .max(0.1);
+        dir * speed * gain
+    }
+}
+
+const DEFAULT_CHANNEL_DEPTH: f32 = 2.0;
+const BANK_SLOWDOWN: f32 = 0.7;
+const FLANK_GAIN: f32 = 0.6;
+const WAKE_SLOWDOWN: f32 = 0.65;
+const STAGNATION_SLOWDOWN: f32 = 0.5;
+
+fn falloff(inner: f32, outer: f32, x: f32) -> f32 {
+    let t = ((x - inner) / (outer - inner)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 #[derive(Clone, Debug)]
 pub struct RiverSpline {
     pub body: WaterBodyId,
@@ -36,6 +106,8 @@ pub struct RiverSpline {
     pub speed: SplineChannel<f32>,
     pub start_level: f32,
     pub end_level: f32,
+    pub depth: f32,
+    pub obstacles: Vec<ChannelObstacle>,
 }
 
 impl RiverSpline {
@@ -54,7 +126,14 @@ impl RiverSpline {
             speed,
             start_level,
             end_level,
+            depth: DEFAULT_CHANNEL_DEPTH,
+            obstacles: Vec::new(),
         }
+    }
+
+    pub fn with_obstacles(mut self, obstacles: impl IntoIterator<Item = ChannelObstacle>) -> Self {
+        self.obstacles = obstacles.into_iter().collect();
+        self
     }
 
     pub fn straight(
@@ -90,6 +169,8 @@ impl RiverSpline {
             speed: self.speed.clone(),
             start_level: self.start_level,
             end_level: self.end_level,
+            depth: self.depth,
+            obstacles: self.obstacles.clone(),
         })
     }
 }
@@ -101,6 +182,8 @@ struct RiverIndex {
     speed: SplineChannel<f32>,
     start_level: f32,
     end_level: f32,
+    depth: f32,
+    obstacles: Vec<ChannelObstacle>,
 }
 
 impl RiverIndex {
@@ -112,12 +195,42 @@ impl RiverIndex {
         }
     }
 
-    fn nearest(&self, world: Vec2) -> (f32, f32, Vec2, f32) {
+    fn water_fullness(&self, world: Vec2) -> Option<f32> {
+        let mut fullness: f32 = 1.0;
+        for obstacle in &self.obstacles {
+            if !obstacle.covers(world) {
+                continue;
+            }
+            match *obstacle {
+                ChannelObstacle::Boulder { .. } => return None,
+                ChannelObstacle::Sandbar { crest, .. } => {
+                    if crest >= self.depth {
+                        return None;
+                    }
+                    fullness = fullness.min((self.depth - crest) / self.depth);
+                }
+            }
+        }
+        Some(fullness)
+    }
+
+    fn nearest(&self, world: Vec2) -> Option<(f32, f32, Vec2, f32)> {
         let hit = self.spatial.closest_point_xz(world);
         let width = self.width.sample(hit.u);
-        let speed = self.speed.sample(hit.u) * self.downhill();
+        if hit.distance_xz > width * 0.5 {
+            return None;
+        }
+        let fullness = self.water_fullness(world)?;
         let level = self.start_level + (self.end_level - self.start_level) * hit.u;
-        (hit.distance_xz, level, hit.tangent.xz() * speed, width)
+        let along = self.speed.sample(hit.u) * self.downhill();
+        let bank = 1.0 - BANK_SLOWDOWN * (hit.distance_xz / (width * 0.5)).powi(2);
+        let base = hit.tangent.xz().normalize_or_zero() * along * bank;
+        let flow = self
+            .obstacles
+            .iter()
+            .fold(base, |flow, obstacle| obstacle.flow_at(flow, world))
+            * (0.5 + 0.5 * fullness);
+        Some((hit.distance_xz, level, flow, width))
     }
 }
 
@@ -167,8 +280,7 @@ pub fn bake_water_field(
             let index = y as usize * spec.resolution as usize + x as usize;
             let mut best: Option<(f32, f32, Vec2, u16)> = None;
             for river in &river_indices {
-                let (distance, level, flow_value, width) = river.nearest(world);
-                if distance <= width * 0.5
+                if let Some((distance, level, flow_value, _)) = river.nearest(world)
                     && best.as_ref().map(|(bd, ..)| distance < *bd).unwrap_or(true)
                 {
                     best = Some((distance, level, flow_value, river.body.0));
@@ -358,6 +470,52 @@ mod tests {
         assert!(
             neck > wide * 1.2,
             "the authored speed channel must hurry the neck: {neck} vs {wide}"
+        );
+    }
+
+    #[test]
+    fn the_current_slows_towards_the_banks() {
+        let field = bake_water_field(spec(), &[straight_river()], &[]);
+        let thalweg = field.flow[field.index(25, 25)].length();
+        let bank = field.flow[field.index(25, 27)].length();
+        assert!(
+            bank < thalweg * 0.5,
+            "bank friction must lag the thalweg: {bank} vs {thalweg}"
+        );
+    }
+
+    #[test]
+    fn a_sandbar_cresting_above_the_depth_is_a_dry_island() {
+        let river = straight_river().with_obstacles([ChannelObstacle::Sandbar {
+            center: Vec2::new(50.0, 50.0),
+            radius: 2.0,
+            crest: 2.0,
+        }]);
+        let field = bake_water_field(spec(), &[river], &[]);
+        assert_eq!(field.material_id[field.index(25, 25)], DRY_ID);
+        assert_eq!(field.material_id[field.index(25, 23)], 3);
+    }
+
+    #[test]
+    fn the_current_hurries_around_a_bar() {
+        let bar = ChannelObstacle::Sandbar {
+            center: Vec2::new(50.0, 50.0),
+            radius: 2.0,
+            crest: 1.0,
+        };
+        let plain = bake_water_field(spec(), &[straight_river()], &[]);
+        let barred = bake_water_field(spec(), &[straight_river().with_obstacles([bar])], &[]);
+        let beside = |field: &BakedWaterField| field.flow[field.index(25, 26)];
+        let quartering = |field: &BakedWaterField| field.flow[field.index(24, 26)];
+        let (flank, open) = (beside(&barred), beside(&plain));
+        assert!(
+            flank.length() > open.length() * 1.1,
+            "the channel beside a bar must squeeze the current: {flank:?} vs {open:?}"
+        );
+        let (bent, straight) = (quartering(&barred), quartering(&plain));
+        assert!(
+            bent.y > straight.y + 0.3,
+            "the current must bend around the bar: {bent:?} vs {straight:?}"
         );
     }
 }
