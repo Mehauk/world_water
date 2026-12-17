@@ -12,6 +12,7 @@ pub mod buoyancy;
 pub mod ocean;
 pub mod query;
 pub mod render;
+pub mod rocks;
 pub mod simulation;
 
 pub use simulation::ripples;

@@ -5,24 +5,6 @@ edition = "2024"
 description = "Ocean water surface: sea state, FFT swell, shore dynamics, and the sea clipmap"
 license = "MIT OR Apache-2.0"
 
-[features]
-default = ["standalone"]
-standalone = [
-    "dep:bevy_brp_extras",
-    "bevy/bevy_camera_controller",
-    "bevy/bevy_window",
-    "bevy/bevy_winit",
-    "bevy/free_camera",
-    "bevy/jpeg",
-    "bevy/multi_threaded",
-    "bevy/png",
-]
-
-[[bin]]
-name = "world_water"
-path = "src/main.rs"
-required-features = ["standalone"]
-
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_asset",
@@ -40,7 +22,6 @@ bevy = { version = "0.20.1", default-features = false, features = [
 bevy_shader_kit = { path = "../../crates/bevy_shader_kit" }
 bevy_splines = { path = "../../crates/bevy_splines" }
 half = "2.7"
-bevy_brp_extras = { version = "0.23", optional = true }
 
 [build-dependencies]
 bevy_shader_kit_build = { path = "../../crates/bevy_shader_kit_build" }
