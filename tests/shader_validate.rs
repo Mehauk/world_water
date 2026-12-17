@@ -28,7 +28,12 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
         "water/subd_ocean",
         "water/subd_sort",
         "water/screen_space_grid",
-        "water/foam_trail",
+        "water/lbm_swe",
+        "water/swe_boundaries",
+        "water/swe_height",
+        "water/swe_velocity",
+        "water/swe_particles",
+        "water/foam_sim",
         "water/surface_wave",
         "water/water_prepass",
         "water/hex_tiling",
@@ -58,7 +63,6 @@ fn every_self_contained_library_validates_as_wgsl() {
         "water/fft",
         "water/coast",
         "water/foam",
-        "water/foam_grid",
         "water/caustics",
     ] {
         assert!(
@@ -111,15 +115,6 @@ fn the_composed_water_fragment_shader_validates_as_wgsl() {
         assert!(
             wgsl.contains("foam_web"),
             "WATER_FOAM must keep the foam pattern"
-        );
-        assert!(
-            wgsl.contains("wake_far_field"),
-            "the analytic wake must cross-fade with the near-field wave grid"
-        );
-        assert!(
-            wgsl.contains("detail_footprint") && wgsl.contains("clip_from_world"),
-            "the detail octaves must be gated by an analytic footprint, since screen derivatives \
-             jump across clipmap ring boundaries"
         );
         assert_eq!(
             wgsl.contains("fft_surface"),
@@ -190,8 +185,8 @@ fn the_wet_sand_shader_validates_as_wgsl() {
         "the wet band must follow the same ground the water shades against"
     );
     assert!(
-        wgsl.contains("ocean_depth_at"),
-        "standing ocean depth must soak the sand"
+        wgsl.contains("flood_depth_at"),
+        "standing flood must soak the sand"
     );
 }
 

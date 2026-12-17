@@ -19,8 +19,6 @@ pub struct HullRide {
     pub roll: f32,
     pub roll_rate: f32,
     pub dry_level: f32,
-    pub helm_trim: f32,
-    pub helm_heel: f32,
 }
 
 impl Default for HullRide {
@@ -33,8 +31,6 @@ impl Default for HullRide {
             roll: 0.0,
             roll_rate: 0.0,
             dry_level: 0.0,
-            helm_trim: 0.0,
-            helm_heel: 0.0,
         }
     }
 }
@@ -51,8 +47,7 @@ fn spring(
         return (target, 0.0);
     }
     let accel = stiffness * (target - value) - damping * velocity;
-    let velocity = velocity + accel * dt;
-    (value + velocity * dt, velocity)
+    (value + velocity * dt, velocity + accel * dt)
 }
 
 fn slope(rise: f32, run: f32) -> f32 {
@@ -134,7 +129,7 @@ pub fn settle_hulls(
         let (pitch, pitch_rate) = spring(
             ride.pitch,
             ride.pitch_rate,
-            wanted_pitch + ride.helm_trim,
+            wanted_pitch,
             dt,
             PITCH_STIFFNESS,
             PITCH_DAMPING,
@@ -142,7 +137,7 @@ pub fn settle_hulls(
         let (roll, roll_rate) = spring(
             ride.roll,
             ride.roll_rate,
-            wanted_roll + ride.helm_heel,
+            wanted_roll,
             dt,
             ROLL_STIFFNESS,
             ROLL_DAMPING,
@@ -262,20 +257,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stiff_spring_survives_a_frame_rate_stall() {
-        let mut value = 1.0;
-        let mut velocity = 0.0;
-        for _ in 0..600 {
-            (value, velocity) = spring(value, velocity, 0.0, 0.12, 100.0, 0.2);
-            assert!(value.is_finite() && velocity.is_finite(), "the ride diverges");
-        }
-        assert!(
-            value.abs() < 1.0,
-            "a stalled frame sheds energy instead of banking it, got {value}"
-        );
-    }
-
-    #[test]
     fn a_dry_waterline_never_poisons_the_hull() {
         let (roll, velocity) = spring(0.0, 0.0, f32::NAN, 1.0 / 60.0, ROLL_STIFFNESS, ROLL_DAMPING);
         assert!(roll.is_nan(), "there is nothing to lean on yet");
@@ -327,40 +308,6 @@ mod tests {
         let buoyant = Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.6, 1.0)]);
         let samples = BuoyancyWaterSamples::default();
         assert_eq!(float_height(&buoyant, &samples, -0.1), -0.1);
-    }
-
-    #[test]
-    fn the_helm_leans_the_hull_on_top_of_the_sea() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-                std::time::Duration::from_millis(16),
-            ))
-            .add_systems(FixedUpdate, settle_hulls);
-        let (buoyant, samples) = hull_handed(0.0, 0.0, 0.0, 0.0);
-        let hull = app
-            .world_mut()
-            .spawn((
-                buoyant,
-                samples,
-                HullRide {
-                    helm_trim: -0.1,
-                    helm_heel: 0.2,
-                    ..default()
-                },
-                Transform::default(),
-            ))
-            .id();
-        for _ in 0..600 {
-            app.update();
-        }
-
-        let ride = app.world().get::<HullRide>(hull).unwrap();
-        assert!(
-            (ride.pitch + 0.1).abs() < 1e-2 && (ride.roll - 0.2).abs() < 1e-2,
-            "the helm's own lean settles in beside the water's: {:?}",
-            (ride.pitch, ride.roll)
-        );
     }
 
     #[test]

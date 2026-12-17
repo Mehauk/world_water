@@ -10,12 +10,10 @@ struct WaterParams {
     wave_energy: f32,
     refraction: f32,
     optics: WaterOptics,
-    clipmap_base_step: f32,
+    swell_edge_length: f32,
     reflection_sphere_on: f32,
     ocean_body: f32,
     ssr_steps: f32,
-    body_id: f32,
-    body_level: f32,
     reflection_sphere: vec4<f32>,
 }
 

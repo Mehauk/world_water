@@ -6,7 +6,6 @@ use crate::SeaBed;
 use crate::ocean::fft::{
     FftBakeReceiver, FftSwellField, FftWaterTextures, fft_derivatives_image, fft_displacement_image,
 };
-use crate::ocean::quality::WaterQualityConfig;
 use crate::render::{
     COAST_SLOPE_CEILING, COAST_SLOPE_FLOOR, COAST_WOBBLE, SwellSet, SwellWave, WaterCaustics,
     WaterCoast, WaterDetail, WaterDye, WaterOptics, shore_vert_damp,
@@ -194,7 +193,6 @@ impl SeaState {
             foam_bands: COAST_FOAM_BANDS,
             lap_scale: COAST_LAP_SCALE,
             pad0: 0.0,
-            swell_dir: self.effective_swells().dominant_direction(),
         }
     }
 
@@ -226,19 +224,14 @@ impl SeaState {
         } else {
             swell * shore_vert_damp(rest_depth)
         };
-        let swash = if coastal {
-            self.swash_height_at(bed, x, z, time)
+        let swash = if coastal && self.swells_enabled {
+            let phase = coast_phase_at(bed, self.sea_level, &coast, x, z, time);
+            coast.swash_at(rest_depth, phase)
         } else {
             0.0
         };
-        self.sea_level + sea_surface_offset(swell, swash, rest_depth)
-    }
-
-    pub fn swash_height_at(&self, bed: &dyn SeaBed, x: f32, z: f32, time: f32) -> f32 {
-        if !self.coast_enabled || !self.swells_enabled {
-            return 0.0;
-        }
-        coast_swash_at(bed, self.sea_level, &self.coast_uniform(), x, z, time)
+        let trough_floor = -(rest_depth - TROUGH_CLEARANCE).max(0.0);
+        self.sea_level + (swell + swash).max(trough_floor)
     }
 
     pub fn swell_displacement_at(&self, bed: &dyn SeaBed, x: f32, z: f32, time: f32) -> f32 {
@@ -443,27 +436,10 @@ pub fn coast_phase_at(
 ) -> f32 {
     let gradient = terrain_gradient(bed, x, z);
     let slope = gradient.length().clamp(COAST_SLOPE_FLOOR, COAST_SLOPE_CEILING);
-    let depth = (sea_level - bed.ground_height(x, z)).max(0.0);
+    let shore_coord = (sea_level - bed.ground_height(x, z)) / slope;
+    let k = TAU / coast.swash_wavelength.max(0.5);
     let wobble_arg = x * COAST_WOBBLE.x + z * COAST_WOBBLE.y + time * COAST_WOBBLE_RATE;
-    coast.shoal_phase(depth, slope) + coast.omega() * time + 0.4 * wobble_arg.sin()
-}
-
-pub fn coast_swash_at(
-    bed: &dyn SeaBed,
-    sea_level: f32,
-    coast: &WaterCoast,
-    x: f32,
-    z: f32,
-    time: f32,
-) -> f32 {
-    let rest_depth = sea_level - bed.ground_height(x, z);
-    let phase = coast_phase_at(bed, sea_level, coast, x, z, time);
-    coast.swash_at(rest_depth, phase)
-}
-
-pub fn sea_surface_offset(swell: f32, swash: f32, rest_depth: f32) -> f32 {
-    let trough_floor = -(rest_depth - TROUGH_CLEARANCE).max(0.0);
-    (swell + swash).max(trough_floor)
+    k * (shore_coord + coast.swash_speed * time) + 0.4 * wobble_arg.sin()
 }
 
 pub(crate) fn poll_fft_bake(
@@ -471,7 +447,6 @@ pub(crate) fn poll_fft_bake(
     receiver: Option<Res<FftBakeReceiver>>,
     mut images: ResMut<Assets<Image>>,
     textures: Option<ResMut<FftWaterTextures>>,
-    quality: Option<Res<WaterQualityConfig>>,
     mut sea_state: ResMut<SeaState>,
 ) {
     let Some(receiver) = receiver else {
@@ -507,17 +482,14 @@ pub(crate) fn poll_fft_bake(
         chop.frames,
         chop.mip_levels
     );
-    let live = quality.as_ref().is_some_and(|quality| quality.fft_live);
-    if live {
-        sea_state.fft_swell = Some(swell.swell_field);
-        sea_state.fft_chop = Some(chop.swell_field);
-        commands.remove_resource::<FftBakeReceiver>();
-        return;
-    }
-    let swell_displacement = images.add(fft_displacement_image(&swell));
-    let swell_derivatives = images.add(fft_derivatives_image(&swell));
-    let chop_displacement = images.add(fft_displacement_image(&chop));
-    let chop_derivatives = images.add(fft_derivatives_image(&chop));
+    let swell_displacement_image = fft_displacement_image(&swell);
+    let swell_derivatives_image = fft_derivatives_image(&swell);
+    let chop_displacement_image = fft_displacement_image(&chop);
+    let chop_derivatives_image = fft_derivatives_image(&chop);
+    let swell_displacement = images.add(swell_displacement_image);
+    let swell_derivatives = images.add(swell_derivatives_image);
+    let chop_displacement = images.add(chop_displacement_image);
+    let chop_derivatives = images.add(chop_derivatives_image);
     if let Some(mut textures) = textures {
         textures.ready = true;
         textures.swell_displacement = swell_displacement;
@@ -878,7 +850,7 @@ mod tests {
             choppiness: 1.0,
             amplitude: 1.0,
             seed: 7,
-        }, true);
+        });
         let shore = FlatShore::new(0.0, 0.0);
         let sea = SeaState {
             sea_level: 5.0,
@@ -923,7 +895,7 @@ mod tests {
             choppiness: 1.0,
             amplitude: 1.0,
             seed,
-        }, true)
+        })
         .swell_field
     }
 
@@ -963,7 +935,7 @@ mod tests {
         let mut config = FftBandConfig::SWELL;
         config.frames = 8;
         config.resolution = 64;
-        let band = bake_band(&config, true);
+        let band = bake_band(&config);
         let sea = SeaState {
             sea_level: 0.0,
             swell_strength: 1.0,

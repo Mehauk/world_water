@@ -18,9 +18,9 @@ pub(crate) struct SeaRingHole {
     pub(crate) offset: IVec2,
 }
 
-pub(crate) const CLIPMAP_BASE_STEP: f32 = 0.25;
+const CLIPMAP_BASE_STEP: f32 = 0.5;
 pub(crate) const CLIPMAP_RING_CELLS: u32 = 64;
-pub(crate) const CLIPMAP_RINGS: u32 = 11;
+pub(crate) const CLIPMAP_RINGS: u32 = 9;
 const CLIPMAP_HOLE: u32 = CLIPMAP_RING_CELLS / 4;
 pub(crate) const HOLE_SHIFT: i32 = 1;
 pub(crate) const HOLE_AXES: i32 = 2 * HOLE_SHIFT + 1;
@@ -212,7 +212,7 @@ pub use cdlod::{
     CdlodPatch, cdlod_lod_distances, cdlod_morph_vertex, cdlod_patch_mesh, cdlod_select_lod,
 };
 pub use quadtree::{
-    QuadtreeConfig, QuadtreeOutput, QuadtreeUniform, quadtree_traverse,
+    QuadtreeConfig, QuadtreeOutput, QuadtreeUniform, SweDomainUniform, quadtree_traverse,
 };
 pub use subdivision::{
     SUBD_MAX_LEVEL, SUBD_ROOT_KEY, SubdOp, subd_apply, subd_area_mass, subd_children, subd_level,

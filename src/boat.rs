@@ -1,46 +1,23 @@
 use std::f32::consts::TAU;
 
-use bevy::mesh::VertexAttributeValues;
-use bevy::pbr::StandardMaterial;
 use bevy::prelude::*;
 use bevy_splines::{SampledSpline, SplineSpec};
-use bevy_shader_kit::{GpuBakeSdfRequest, SdfBakeQueue, SdfVolume, uninit_sdf_image};
 
 use crate::SeaState;
 use crate::buoyancy::{
     BuoyancyProbe, BuoyancySystems, BuoyancyWaterSamples, Buoyant, HullRide,
 };
-use crate::simulation::foam::WaterFoamBody;
 
 pub const MODEL_SCALE: f32 = 0.35;
 pub const HULL_LENGTH: f32 = 14.0;
 pub const HULL_BEAM: f32 = 3.4;
-pub const HULL_FOAM_TEXEL: f32 = 0.2;
-
-const HULL_FOAM_MARGIN: f32 = 0.5;
-const HULL_FOAM_BAND: Vec2 = Vec2::new(-1.8, 2.6);
-const MAX_HULL_FOAM_TEXELS: usize = 768 * 1024;
 
 const CIRCUIT_HALF: f32 = 180.0;
 const CIRCUIT_WEST_HALF: f32 = 230.0;
 const CIRCUIT_BULGE: f32 = 0.4;
 const CIRCUIT_KNOTS: usize = 32;
 const HULL_DRAFT: f32 = 0.6;
-const WATERLINE_RISE: f32 = 0.35;
-const MIDSHIP_KEEL_WEIGHT: f32 = 0.12;
-const STATION_KEEL_WEIGHT: f32 = 0.11;
-const STATION_FLARE_WEIGHT: f32 = 0.06;
-const TURN_HEEL_GAIN: f32 = 0.25;
-const MAX_HEEL: f32 = 0.35;
-const PLANING_TRIM_GAIN: f32 = 0.0015;
-const MAX_TRIM: f32 = 0.05;
-
-const HULL_STATIONS: [(f32, f32); 4] = [
-    (0.5, 0.35),
-    (0.25, 0.85),
-    (-0.25, 0.85),
-    (-0.5, 0.55),
-];
+const HULL_WEIGHTS: [f32; 5] = [0.4, 0.15, 0.15, 0.15, 0.15];
 
 pub struct BoatPlugin;
 
@@ -64,7 +41,7 @@ impl Plugin for BoatPlugin {
                     moor_the_fleet.before(BuoyancySystems::Sample),
                 ),
             )
-            .add_systems(Update, (fit_ship_models, bake_hull_foam).chain());
+            .add_systems(Update, fit_ship_models);
     }
 }
 
@@ -120,37 +97,23 @@ pub struct Boat {
     pub course: f32,
     pub heading: f32,
     pub position: Vec2,
-    pub speed: f32,
-    pub turn_rate: f32,
 }
 
-fn hull_stations() -> Vec<(Vec3, f32)> {
-    let mut stations = vec![(Vec3::new(0.0, -HULL_DRAFT, 0.0), MIDSHIP_KEEL_WEIGHT)];
-    for (along, flare) in HULL_STATIONS {
-        let z = along * HULL_LENGTH;
-        let half_beam = HULL_BEAM * 0.5 * flare;
-        stations.push((Vec3::new(0.0, -HULL_DRAFT, z), STATION_KEEL_WEIGHT));
-        for side in [1.0, -1.0] {
-            stations.push((
-                Vec3::new(side * half_beam, WATERLINE_RISE, z),
-                STATION_FLARE_WEIGHT,
-            ));
-        }
-    }
-    stations
-}
-
-pub fn hull_probes() -> Vec<Vec3> {
-    hull_stations()
-        .into_iter()
-        .map(|(offset, _)| offset)
-        .collect()
+pub fn hull_probes() -> [Vec3; 5] {
+    [
+        Vec3::ZERO,
+        Vec3::new(0.0, 0.0, HULL_LENGTH * 0.5),
+        Vec3::new(0.0, 0.0, -HULL_LENGTH * 0.5),
+        Vec3::new(HULL_BEAM * 0.5, 0.0, 0.0),
+        Vec3::new(-HULL_BEAM * 0.5, 0.0, 0.0),
+    ]
 }
 
 pub fn float_hull(trigger: On<Add<Boat>>, mut commands: Commands) {
     let mut buoyant = Buoyant::with_probes(
-        hull_stations()
+        hull_probes()
             .into_iter()
+            .zip(HULL_WEIGHTS)
             .map(|(offset, weight)| BuoyancyProbe::new(offset, HULL_DRAFT, weight))
             .collect(),
     );
@@ -160,20 +123,6 @@ pub fn float_hull(trigger: On<Add<Boat>>, mut commands: Commands) {
         BuoyancyWaterSamples::default(),
         HullRide::default(),
     ));
-}
-
-fn turn_between(previous: f32, next: f32) -> f32 {
-    (next - previous + std::f32::consts::PI)
-        .rem_euclid(TAU)
-        - std::f32::consts::PI
-}
-
-fn turning_heel(turn_rate: f32, speed: f32) -> f32 {
-    (turn_rate * speed * TURN_HEEL_GAIN).clamp(-MAX_HEEL, MAX_HEEL)
-}
-
-fn planing_trim(speed: f32) -> f32 {
-    (-speed * speed * PLANING_TRIM_GAIN).clamp(-MAX_TRIM, 0.0)
 }
 
 pub fn moor_the_fleet(
@@ -222,183 +171,27 @@ fn fit_ship_models(
     }
 }
 
-fn bake_hull_foam(
-    mut commands: Commands,
-    hulls: Query<(Entity, &GlobalTransform), (With<Boat>, Without<WaterFoamBody>)>,
-    children: Query<&Children>,
-    transforms: Query<&GlobalTransform>,
-    meshed: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
-    meshes: Res<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
-    mut bake_queue: ResMut<SdfBakeQueue>,
-) {
-    for (hull, boat_global) in &hulls {
-        let Some(geometry) = hull_waterline_geometry(
-            hull,
-            boat_global,
-            &children,
-            &transforms,
-            &meshed,
-            &meshes,
-        ) else {
-            continue;
-        };
-        let span = geometry.max - geometry.min;
-        let resolution = hull_foam_resolution(span);
-        let border = Vec3::splat(HULL_FOAM_MARGIN);
-        let volume = SdfVolume::from_bounds(
-            geometry.min - border,
-            geometry.max + border,
-            resolution.as_vec3(),
-        );
-        let image = images.add(uninit_sdf_image(resolution));
-        bake_queue.push(GpuBakeSdfRequest {
-            image: image.clone(),
-            volume,
-            vertices: geometry.vertices,
-            indices: geometry.indices,
-        });
-        commands.entity(hull).insert(WaterFoamBody {
-            volume,
-            sdf: image,
-            ready: true,
-        });
-    }
-}
-
-#[derive(Default)]
-struct HullGeometry {
-    vertices: Vec<Vec3>,
-    indices: Vec<u32>,
-    min: Vec3,
-    max: Vec3,
-}
-
-fn triangle_touches_waterline(points: &[Vec3], triangle: &[u32]) -> bool {
-    triangle.iter().any(|index| {
-        let y = points[*index as usize].y;
-        HULL_FOAM_BAND.x <= y && y <= HULL_FOAM_BAND.y
-    })
-}
-
-impl HullGeometry {
-    fn push_part(&mut self, mesh: &Mesh, to_hull: Mat4) {
-        let Some(VertexAttributeValues::Float32x3(positions)) =
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-        else {
-            return;
-        };
-        let Some(triangles) = mesh.indices() else {
-            return;
-        };
-        let points: Vec<Vec3> = positions
-            .iter()
-            .map(|p| to_hull.transform_point3(Vec3::from(*p)))
-            .collect();
-        let mut kept: Vec<u32> = Vec::new();
-        for triangle in triangles.iter().map(|i| i as u32).collect::<Vec<u32>>().chunks(3) {
-            if triangle.len() == 3 && triangle_touches_waterline(&points, triangle) {
-                kept.extend_from_slice(triangle);
-            }
-        }
-        if kept.is_empty() {
-            return;
-        }
-        let base = self.vertices.len() as u32;
-        self.vertices.extend_from_slice(&points);
-        self.indices.extend(kept.iter().map(|index| index + base));
-        for index in &kept {
-            let point = points[*index as usize];
-            self.min = self.min.min(point);
-            self.max = self.max.max(point);
-        }
-    }
-}
-
-fn hull_waterline_geometry(
-    hull: Entity,
-    boat_global: &GlobalTransform,
-    children: &Query<&Children>,
-    transforms: &Query<&GlobalTransform>,
-    meshed: &Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
-    meshes: &Assets<Mesh>,
-) -> Option<HullGeometry> {
-    let hull_from_world = boat_global.to_matrix().inverse();
-    let mut geometry = HullGeometry {
-        min: Vec3::splat(f32::MAX),
-        max: Vec3::splat(f32::MIN),
-        ..default()
-    };
-    let mut stack = vec![hull];
-    while let Some(current) = stack.pop() {
-        let Ok(kids) = children.get(current) else {
-            continue;
-        };
-        for kid in kids.iter() {
-            if let Ok((mesh3d, _)) = meshed.get(kid) {
-                if let (Some(mesh), Ok(local)) = (meshes.get(mesh3d), transforms.get(kid)) {
-                    geometry.push_part(mesh, hull_from_world * local.to_matrix());
-                }
-            }
-            stack.push(kid);
-        }
-    }
-    if geometry.indices.is_empty() {
-        return None;
-    }
-    Some(geometry)
-}
-
-fn hull_foam_resolution(span: Vec3) -> UVec3 {
-    let raw = Vec3::new(
-        (span.x / HULL_FOAM_TEXEL).ceil(),
-        (span.y / HULL_FOAM_TEXEL).ceil(),
-        (span.z / HULL_FOAM_TEXEL).ceil(),
-    )
-    .max(Vec3::splat(2.0));
-    let total = raw.x as usize * raw.y as usize * raw.z as usize;
-    let shrink = if total <= MAX_HULL_FOAM_TEXELS {
-        1.0
-    } else {
-        (MAX_HULL_FOAM_TEXELS as f32 / total as f32).powf(1.0 / 3.0)
-    };
-    UVec3::new(
-        ((raw.x * shrink) as u32).max(2),
-        ((raw.y * shrink) as u32).max(2),
-        ((raw.z * shrink) as u32).max(2),
-    )
-}
-
 fn sail_fleet(
     time: Res<Time>,
     fleet: Res<BoatFleet>,
     route: Res<PatrolRoute>,
-    mut boats: Query<(&mut Boat, &mut Visibility, &mut Transform, &mut HullRide)>,
+    mut boats: Query<(&mut Boat, &mut Visibility, &mut Transform)>,
 ) {
     let dt = time.delta_secs();
-    for (mut boat, mut visibility, mut transform, mut ride) in &mut boats {
+    for (mut boat, mut visibility, mut transform) in &mut boats {
         *visibility = if fleet.enabled {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
         if !fleet.enabled || dt <= 0.0 {
-            boat.speed = 0.0;
-            boat.turn_rate = 0.0;
-            ride.helm_heel = 0.0;
-            ride.helm_trim = 0.0;
             continue;
         }
 
         boat.course = route.0.wrap_distance(boat.course + fleet.speed * dt);
         let sample = route.0.sample_at_distance(boat.course);
-        let heading = sample.tangent.x.atan2(sample.tangent.z);
-        boat.turn_rate = turn_between(boat.heading, heading) / dt;
-        boat.heading = heading;
-        boat.speed = fleet.speed;
+        boat.heading = sample.tangent.x.atan2(sample.tangent.z);
         boat.position = sample.position.xz();
-        ride.helm_heel = turning_heel(boat.turn_rate, boat.speed);
-        ride.helm_trim = planing_trim(boat.speed);
         transform.translation.x = boat.position.x;
         transform.translation.z = boat.position.y;
         let (_, pitch, roll) = transform.rotation.to_euler(EulerRot::YXZ);
@@ -414,49 +207,6 @@ mod tests {
 
     fn route() -> PatrolRoute {
         PatrolRoute::circuit()
-    }
-
-    fn box_mesh(size: Vec3) -> Mesh {
-        Cuboid::new(size.x, size.y, size.z).mesh().into()
-    }
-
-    fn empty_geometry() -> HullGeometry {
-        HullGeometry {
-            min: Vec3::splat(f32::MAX),
-            max: Vec3::splat(f32::MIN),
-            ..default()
-        }
-    }
-
-    #[test]
-    fn only_the_waterline_band_is_baked() {
-        let mut geometry = empty_geometry();
-        geometry.push_part(
-            &box_mesh(Vec3::new(3.0, 1.0, 1.0)),
-            Mat4::from_translation(Vec3::Y * 9.0),
-        );
-        assert!(
-            geometry.indices.is_empty(),
-            "rigging above the freeboard never enters the hull field"
-        );
-
-        geometry.push_part(
-            &box_mesh(Vec3::new(3.0, 1.0, 1.0)),
-            Mat4::from_translation(Vec3::Y * -0.4),
-        );
-        assert_eq!(geometry.indices.len(), 36);
-        assert!((geometry.min.y + 0.9).abs() < 1e-5);
-        assert!((geometry.max.y - 0.1).abs() < 1e-5);
-    }
-
-    #[test]
-    fn the_hull_field_stays_within_the_texel_budget() {
-        let huge = hull_foam_resolution(Vec3::splat(400.0));
-        assert!(
-            huge.x as usize * huge.y as usize * huge.z as usize <= MAX_HULL_FOAM_TEXELS,
-            "{huge:?} exceeds the bake budget"
-        );
-        assert_eq!(hull_foam_resolution(Vec3::new(14.0, 4.4, 3.4)), UVec3::new(70, 22, 17));
     }
 
     #[test]
@@ -509,93 +259,34 @@ mod tests {
         assert!((wrapped - 1.0).abs() < 1e-3, "the course wraps at the end of the lap");
     }
 
-    fn furthest(probes: &[Vec3], axis: impl Fn(&Vec3) -> f32) -> Vec3 {
-        *probes
-            .iter()
-            .max_by(|a, b| axis(a).total_cmp(&axis(b)))
-            .expect("the hull has stations")
-    }
-
     #[test]
-    fn the_hull_is_probed_along_its_whole_length() {
-        let probes = hull_probes();
+    fn the_hull_is_probed_at_its_four_extremes() {
+        let [center, bow, stern, starboard, port] = hull_probes();
+        assert_eq!(center, Vec3::ZERO);
         assert!(
-            probes.len() >= 10,
-            "a 14 m hull needs a station at every turn, got {}",
-            probes.len()
-        );
-        let bow = furthest(&probes, |p| p.z);
-        let stern = furthest(&probes, |p| -p.z);
-        let starboard = furthest(&probes, |p| p.x);
-        let port = furthest(&probes, |p| -p.x);
-        assert!(
-            bow.z - stern.z > HULL_LENGTH * 0.9,
-            "the stations span the hull"
+            (bow - stern).length() > HULL_LENGTH * 0.9,
+            "the fore-and-aft probes span the hull"
         );
         assert!(
-            starboard.x - port.x > HULL_BEAM * 0.7,
-            "and reach out across the flare"
+            (starboard - port).length() > HULL_BEAM * 0.9,
+            "the athwart probes span the beam"
         );
-        assert!(
-            probes.iter().any(|p| p.y < 0.0),
-            "some stations read the keel"
-        );
-        assert!(
-            probes.iter().any(|p| p.y > 0.0),
-            "and some the flared waterline"
-        );
-        assert!(
-            probes.iter().any(|p| p.y > 0.0 && p.x.abs() > 1.0),
-            "the waterline stations sit out on the flare, not on the centreline"
-        );
-
-        let mut stations: Vec<f32> = probes.iter().map(|p| p.z).collect();
-        stations.sort_by(|a, b| a.total_cmp(b));
-        stations.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
-        assert!(
-            stations.len() >= 4,
-            "the hull is probed along its length, not just at the ends: {stations:?}"
-        );
+        assert!(bow.z > 0.0 && stern.z < 0.0, "the bow sits forward");
+        assert!(starboard.x > 0.0 && port.x < 0.0, "starboard sits to starboard");
+        for probe in hull_probes() {
+            assert_eq!(probe.y, 0.0, "every probe rides the keel line");
+        }
     }
 
     #[test]
     fn a_heading_turns_the_hull_with_its_probes() {
-        let rotation = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
-        let probes = hull_probes();
-        let forward = rotation * furthest(&probes, |p| p.z);
-        let athwart = rotation * furthest(&probes, |p| p.x);
-        assert!(
-            forward.x > HULL_LENGTH * 0.49 && forward.z.abs() <= HULL_BEAM * 0.5,
-            "a quarter turn swings the bow to starboard: {forward:?}"
-        );
-        assert!(
-            athwart.z < 0.0 && athwart.x.abs() <= HULL_LENGTH * 0.5,
-            "and puts starboard aft: {athwart:?}"
-        );
-    }
-
-    #[test]
-    fn a_turning_hull_heels_over_and_a_fast_one_trims_up() {
-        let hard = turning_heel(0.4, 6.0);
-        assert!(hard > 0.0, "turning to starboard heels the hull to port");
-        assert!(hard <= MAX_HEEL, "and the mast never comes into the water");
-        assert!(turning_heel(-0.4, 6.0) < 0.0, "the other way heels the other way");
-
-        let crawl = -planing_trim(1.0);
-        let run = -planing_trim(6.0);
-        assert!(run > crawl, "the faster the run, the higher the bow");
-        assert!(run >= 0.0 && crawl >= 0.0, "a displacement hull never bows down");
-        assert!(
-            run.to_degrees() < 4.0,
-            "a displacement hull lifts its bow a degree or two, not a hand's width: {run}"
-        );
-    }
-
-    #[test]
-    fn a_turn_is_the_short_way_round() {
-        assert!(turn_between(3.1, -3.1).abs() < 0.1, "across the wrap is a nudge");
-        assert!(turn_between(0.0, 1.0) > 0.9 && turn_between(0.0, 1.0) < 1.1);
-        assert!(turn_between(1.0, 0.0) < -0.9);
+        let heading = std::f32::consts::FRAC_PI_2;
+        let rotation = Quat::from_rotation_y(heading);
+        let [_, bow, _, starboard, _] = hull_probes();
+        let forward = rotation * bow;
+        let athwart = rotation * starboard;
+        assert!(forward.x.abs() > HULL_LENGTH * 0.49 && forward.z.abs() < 1e-3);
+        assert!(athwart.x.abs() < 1e-3 && athwart.z < 0.0, "a quarter turn puts starboard aft");
     }
 
     use bevy::time::TimeUpdateStrategy;
@@ -626,7 +317,7 @@ mod tests {
         (app, hull)
     }
 
-    fn hand_the_hull(app: &mut App, hull: Entity, surfaces: &[f32]) {
+    fn hand_the_hull(app: &mut App, hull: Entity, surfaces: [f32; 5]) {
         let mut samples = app
             .world_mut()
             .get_mut::<BuoyancyWaterSamples>(hull)
@@ -634,32 +325,17 @@ mod tests {
         samples.fit(hull_probes().len());
         for (sample, surface) in samples.samples.iter_mut().zip(surfaces) {
             *sample = WaterPointSample {
-                surface_height: Some(*surface),
+                surface_height: Some(surface),
                 flow: Vec3::ZERO,
             };
         }
-    }
-
-    fn level_hull(height: f32) -> Vec<f32> {
-        vec![height; hull_probes().len()]
-    }
-
-    fn a_leaning_sea() -> Vec<f32> {
-        hull_probes()
-            .iter()
-            .map(|probe| probe.z * 0.05 + probe.x * 0.15)
-            .collect()
     }
 
     #[test]
     fn the_hull_carries_the_same_water_samples_as_a_swimmer() {
         let (app, hull) = hull_afloat();
         let buoyant = app.world().get::<Buoyant>(hull).unwrap();
-        assert_eq!(
-            buoyant.probes.len(),
-            hull_probes().len(),
-            "one reading per hull station"
-        );
+        assert_eq!(buoyant.probes.len(), 5, "one reading per hull extreme");
         assert!(buoyant.enabled, "the ship is always in the water");
         assert!(
             !buoyant.lift_enabled,
@@ -708,7 +384,7 @@ mod tests {
     #[test]
     fn a_hull_settles_on_the_surface_it_is_handed() {
         let (mut app, hull) = hull_afloat();
-        hand_the_hull(&mut app, hull, &level_hull(0.5));
+        hand_the_hull(&mut app, hull, [0.5; 5]);
         for _ in 0..600 {
             app.update();
         }
@@ -723,10 +399,10 @@ mod tests {
     #[test]
     fn a_rising_sea_lifts_the_hull_without_jerking_it() {
         let (mut app, hull) = hull_afloat();
-        hand_the_hull(&mut app, hull, &level_hull(0.0));
+        hand_the_hull(&mut app, hull, [0.0; 5]);
         app.update();
 
-        hand_the_hull(&mut app, hull, &level_hull(1.0));
+        hand_the_hull(&mut app, hull, [1.0; 5]);
         app.update();
         let first = app.world().get::<Transform>(hull).unwrap().translation.y;
         assert!(
@@ -765,7 +441,7 @@ mod tests {
                 Transform::default(),
             ))
             .id();
-        hand_the_hull(&mut app, hull, &a_leaning_sea());
+        hand_the_hull(&mut app, hull, [0.0, 0.5, -0.5, 0.4, -0.4]);
         for _ in 0..600 {
             app.update();
         }
@@ -775,10 +451,6 @@ mod tests {
             ride.pitch.abs() > 0.01 && ride.roll.abs() > 0.01,
             "the tilted sea leans the hull: {:?}",
             (ride.pitch, ride.roll)
-        );
-        assert!(
-            ride.helm_trim < 0.0,
-            "under sail the bow climbs out of the water it was handed"
         );
         let transform = app.world().get::<Transform>(hull).unwrap();
         let (yaw, pitch, roll) = transform.rotation.to_euler(EulerRot::YXZ);

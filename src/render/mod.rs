@@ -10,8 +10,7 @@ use bevy::{
     prelude::*,
     render::{
         RenderApp, extract_component::ExtractComponent,
-        render_resource::{AsBindGroup, BindGroupLayoutDescriptor, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat, encase::DynamicStorageBuffer},
-        storage::ShaderBuffer,
+        render_resource::{AsBindGroup, BindGroupLayoutDescriptor, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat},
     },
     shader::{Shader, ShaderDefVal, ShaderRef},
 };
@@ -26,29 +25,21 @@ use bevy_shader_kit::{
     PostProcessEffect, ShaderBlueprint, ShaderHook, ShaderSlot, source_blueprint_in,
 };
 
-use crate::bodies::vt::vt_tile_world_size;
-use crate::bodies::vt_atlas::VtFrameParams;
-use crate::bodies::{WaterBodies, WaterBodyMaterial};
 use crate::ocean::SeaState;
 use crate::ocean::quality::WaterQualityConfig;
 use crate::ocean::fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FFT_FRAMES, FftWaterTextures,
     SWELL_FADE, SWELL_LOOP_PERIOD, SWELL_TILE_SIZE, fft_placeholder_image, spawn_fft_bake,
 };
-use crate::ocean::gpu_fft::FftCascade;
 use crate::render::mesh::{
-    CLIPMAP_BASE_STEP, CLIPMAP_RINGS, CLIPMAP_RING_CELLS, HOLE_AXES, HOLE_SHIFT, HOLE_VARIANTS,
-    Sea, SeaRing, SeaRingHole, build_water_clipmap_ring, hole_variant,
+    CLIPMAP_RINGS, HOLE_AXES, HOLE_SHIFT, HOLE_VARIANTS, Sea, SeaRing, SeaRingHole,
+    build_water_clipmap_ring, hole_variant, ring_step,
 };
 use crate::simulation::{scalar_placeholder_image, terrain_sampler};
 
-pub mod foam_trail;
-pub mod hull_speed;
 pub mod mesh;
 pub mod prepass;
 pub mod surface_prepass;
-pub mod surface_wave;
-pub mod splash;
 
 pub const MAX_RIPPLES: usize = 32;
 pub const MAX_SWELLS: usize = 4;
@@ -56,8 +47,6 @@ pub const MAX_WAKE_NODES: usize = MAX_WAKES * MAX_WAKE_NODES_PER_HEAD;
 pub const MAX_WAKES: usize = 4;
 pub const MAX_WAKE_NODES_PER_HEAD: usize = 48;
 pub const MAX_WAKE_SURGES: usize = 12;
-pub const MAX_FOAM_BODIES: usize = 4;
-pub const MAX_OBSTACLE_VOLUMES: usize = 8;
 pub const KELVIN_SLOPE: f32 = 0.354_1;
 pub const SHOAL_DEPTH: f32 = 4.0;
 pub const COAST_SHORE_ZONE: f32 = 6.0;
@@ -65,19 +54,6 @@ pub const COAST_LAP_DEPTH: f32 = 0.35;
 pub const COAST_SLOPE_FLOOR: f32 = 0.08;
 pub const COAST_SLOPE_CEILING: f32 = 1.0;
 pub const COAST_WOBBLE: Vec2 = Vec2::new(0.31, 0.47);
-pub const COAST_GRAVITY: f32 = 9.81;
-pub const COAST_BREAK_DEPTH: f32 = 1.5;
-pub const COAST_CREST_SKEW: f32 = 0.35;
-pub const COAST_SHOAL_FLOOR: f32 = 0.05;
-pub const COAST_BACKWASH_DEPTH: f32 = 1.2;
-pub const COAST_BORE_SHARPNESS: f32 = 1.4;
-pub const COAST_BACKWASH_GAIN: f32 = 0.35;
-pub const COAST_BACKWASH_LAG: f32 = 0.6;
-pub const COAST_RIB_FLOOR: f32 = 0.25;
-pub const COAST_RUNUP_SLOPE_PEAK: f32 = 0.8;
-pub const COAST_BACKWASH_FOAM_GAIN: f32 = 1.4;
-pub const COAST_BORE_FRONT_GAIN: f32 = 1.0;
-pub const COAST_BORE_FRONT_SHARP: f32 = 2.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
@@ -225,12 +201,10 @@ pub struct WaterParams {
     pub wave_energy: f32,
     pub refraction: f32,
     pub optics: WaterOptics,
-    pub clipmap_base_step: f32,
+    pub swell_edge_length: f32,
     pub reflection_sphere_on: f32,
     pub ocean_body: f32,
     pub ssr_steps: f32,
-    pub body_id: f32,
-    pub body_level: f32,
     pub reflection_sphere: Vec4,
 }
 
@@ -246,12 +220,10 @@ impl Default for WaterParams {
             wave_energy: 0.35,
             refraction: 0.35,
             optics: WaterOptics::default(),
-            clipmap_base_step: 0.0,
+            swell_edge_length: 0.0,
             reflection_sphere_on: 0.0,
             ocean_body: 0.0,
             ssr_steps: 16.0,
-            body_id: 0.0,
-            body_level: 0.0,
             reflection_sphere: Vec4::ZERO,
         }
     }
@@ -271,7 +243,7 @@ pub struct WaterDetail {
     pub blend_b: f32,
     pub normal_gain: f32,
     pub foam_gain: f32,
-    pub lean_gain: f32,
+    pub pad0: f32,
 }
 
 impl Default for WaterDetail {
@@ -288,7 +260,7 @@ impl Default for WaterDetail {
             blend_b: 0.25,
             normal_gain: 0.22,
             foam_gain: 0.6,
-            lean_gain: 0.5,
+            pad0: 0.0,
         }
     }
 }
@@ -328,7 +300,6 @@ pub struct WaterCoast {
     pub foam_bands: f32,
     pub lap_scale: f32,
     pub pad0: f32,
-    pub swell_dir: Vec2,
 }
 
 impl Default for WaterCoast {
@@ -342,7 +313,6 @@ impl Default for WaterCoast {
             foam_bands: 0.8,
             lap_scale: 0.18,
             pad0: 0.0,
-            swell_dir: Vec2::Y,
         }
     }
 }
@@ -350,90 +320,6 @@ impl Default for WaterCoast {
 impl WaterCoast {
     pub fn reach(&self) -> f32 {
         self.swash_reach.max(0.05)
-    }
-
-    pub fn wavelength(&self) -> f32 {
-        self.swash_wavelength.max(0.5)
-    }
-
-    pub fn cutoff_depth(&self) -> f32 {
-        self.wavelength() / TAU
-    }
-
-    pub fn wavenumber0(&self) -> f32 {
-        TAU / self.wavelength()
-    }
-
-    pub fn omega(&self) -> f32 {
-        self.wavenumber0() * self.swash_speed.max(0.01)
-    }
-
-    pub fn phase_speed(&self, depth: f32) -> f32 {
-        (COAST_GRAVITY * depth.clamp(0.0, self.cutoff_depth())).sqrt()
-    }
-
-    pub fn wavenumber(&self, depth: f32) -> f32 {
-        let shoaled = depth.clamp(0.0, self.cutoff_depth());
-        self.wavenumber0() * (self.cutoff_depth() / shoaled.max(COAST_SHOAL_FLOOR)).sqrt()
-    }
-
-    pub fn shoal_phase(&self, depth: f32, slope: f32) -> f32 {
-        let cutoff = self.cutoff_depth();
-        let shoaled = depth.clamp(0.0, cutoff);
-        let deep = (depth - cutoff).max(0.0);
-        self.wavenumber0() * (2.0 * (cutoff * shoaled).sqrt() + deep) / slope
-    }
-
-    pub fn break_skew(&self, rest_depth: f32) -> f32 {
-        COAST_CREST_SKEW * (1.0 - smoothstep(0.0, COAST_BREAK_DEPTH, rest_depth))
-    }
-
-    pub fn crest(&self, phase: f32, skew: f32) -> f32 {
-        phase.sin() + skew * (2.0 * phase).sin()
-    }
-
-    pub fn crest_slope(&self, phase: f32, skew: f32) -> f32 {
-        phase.cos() + 2.0 * skew * (2.0 * phase).cos()
-    }
-
-    pub fn backwash_gate(&self, rest_depth: f32) -> f32 {
-        1.0 - smoothstep(0.0, COAST_BACKWASH_DEPTH, rest_depth)
-    }
-
-    pub fn bore(&self, phase: f32) -> f32 {
-        phase.sin().max(0.0).powf(COAST_BORE_SHARPNESS)
-    }
-
-    pub fn bore_slope(&self, phase: f32) -> f32 {
-        let rising = phase.sin().max(0.0);
-        COAST_BORE_SHARPNESS * rising.powf(COAST_BORE_SHARPNESS - 1.0) * phase.cos()
-    }
-
-    pub fn drawdown(&self, phase: f32) -> f32 {
-        -COAST_BACKWASH_GAIN * (phase - COAST_BACKWASH_LAG).sin()
-    }
-
-    pub fn drawdown_slope(&self, phase: f32) -> f32 {
-        -COAST_BACKWASH_GAIN * (phase - COAST_BACKWASH_LAG).cos()
-    }
-
-    pub fn runup(&self, phase: f32, skew: f32, gate: f32) -> f32 {
-        let lap = self.crest(phase, skew);
-        lerp(lap, self.bore(phase) + self.drawdown(phase), gate)
-    }
-
-    pub fn runup_slope(&self, phase: f32, skew: f32, gate: f32) -> f32 {
-        let lap = self.crest_slope(phase, skew);
-        lerp(lap, self.bore_slope(phase) + self.drawdown_slope(phase), gate)
-    }
-
-    pub fn backwash_foam(&self, phase: f32, skew: f32, gate: f32, band: f32, rib: f32) -> f32 {
-        let rate = self.runup_slope(phase, skew, gate) / COAST_RUNUP_SLOPE_PEAK;
-        let draining = (-rate).max(0.0).powf(1.5);
-        let bore_front = rate.max(0.0).powf(COAST_BORE_FRONT_SHARP);
-        let ribs = lerp(COAST_RIB_FLOOR, 1.0, rib);
-        let foam = draining * COAST_BACKWASH_FOAM_GAIN * ribs + bore_front * COAST_BORE_FRONT_GAIN;
-        (foam * band * gate * self.foam_bands).clamp(0.0, 1.0)
     }
 
     pub fn vert_damp(&self, rest_depth: f32) -> f32 {
@@ -449,9 +335,7 @@ impl WaterCoast {
     }
 
     pub fn swash_at(&self, rest_depth: f32, phase: f32) -> f32 {
-        let skew = self.break_skew(rest_depth);
-        let gate = self.backwash_gate(rest_depth);
-        self.swash_amplitude * self.lap_band(rest_depth) * self.runup(phase, skew, gate)
+        self.swash_amplitude * self.lap_band(rest_depth) * phase.sin()
     }
 }
 
@@ -488,16 +372,10 @@ pub struct FftWaterParams {
     pub chop_strength: f32,
     pub chop_fade_start: f32,
     pub chop_fade_end: f32,
-    pub cap_tile_size: f32,
-    pub cap_period: f32,
-    pub cap_strength: f32,
-    pub cap_fade_start: f32,
-    pub cap_fade_end: f32,
     pub whitecap_threshold: f32,
     pub whitecap_gain: f32,
     pub frames: u32,
     pub pad0: u32,
-    pub pad1: u32,
 }
 
 impl Default for FftWaterParams {
@@ -513,16 +391,10 @@ impl Default for FftWaterParams {
             chop_strength: 0.7,
             chop_fade_start: CHOP_FADE.0,
             chop_fade_end: CHOP_FADE.1,
-            cap_tile_size: crate::ocean::gpu_fft::FftCascade::CAPILLARY.tile_size,
-            cap_period: 1.0,
-            cap_strength: 0.35,
-            cap_fade_start: crate::ocean::gpu_fft::FftCascade::CAPILLARY.fade_start,
-            cap_fade_end: crate::ocean::gpu_fft::FftCascade::CAPILLARY.fade_end,
             whitecap_threshold: 0.45,
             whitecap_gain: 1.0,
             frames: FFT_FRAMES,
             pad0: 0,
-            pad1: 0,
         }
     }
 }
@@ -550,17 +422,6 @@ pub struct SwellSet {
 }
 
 impl SwellSet {
-    pub fn dominant_direction(&self) -> Vec2 {
-        let mut heading = Vec2::ZERO;
-        for wave in self.waves.iter().take(self.count as usize) {
-            heading += wave.direction * wave.amplitude;
-        }
-        if heading.length_squared() < 1.0e-8 {
-            return Vec2::Y;
-        }
-        heading.normalize()
-    }
-
     pub fn amplitude_span(&self) -> f32 {
         self.waves
             .iter()
@@ -611,23 +472,12 @@ pub fn nyquist_wave_damp(wavelength: f32, edge_len: f32) -> f32 {
     smoothstep(2.0 * edge_len, 4.0 * edge_len, wavelength)
 }
 
-pub const FFT_VERTEX_TEXEL_STEPS: f32 = 2.0;
-
-pub fn clipmap_edge_length(base_step: f32, world: Vec2, viewer: Vec2) -> f32 {
-    if base_step <= 0.0 {
-        return 0.0;
-    }
-    let footprint = (world - viewer).abs().max_element();
-    (footprint / (CLIPMAP_RING_CELLS / 2) as f32).max(base_step)
-}
-
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct WaterMaterialKey {
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
     pub body_foam: bool,
-    pub obstacle_foam: bool,
     pub detail: bool,
     pub dye: bool,
     pub caustics: bool,
@@ -644,7 +494,6 @@ impl From<&WaterMaterialExt> for WaterMaterialKey {
             optics: ext.optics,
             ripples: ext.ripples,
             body_foam: ext.body_foam,
-            obstacle_foam: ext.obstacle_foam,
             detail: ext.detail,
             dye: ext.dye,
             caustics: ext.caustics,
@@ -662,7 +511,6 @@ pub fn water_shader_defs(key: &WaterMaterialKey) -> Vec<ShaderDefVal> {
         ShaderDefVal::Bool("WATER_OPTICS".into(), key.optics),
         ShaderDefVal::Bool("WATER_RIPPLES".into(), key.ripples),
         ShaderDefVal::Bool("WATER_BODY_FOAM".into(), key.body_foam),
-        ShaderDefVal::Bool("WATER_OBSTACLE_FOAM".into(), key.obstacle_foam),
         ShaderDefVal::Bool("WATER_DETAIL".into(), key.detail),
         ShaderDefVal::Bool("WATER_DYE".into(), key.dye),
         ShaderDefVal::Bool("WATER_CAUSTICS".into(), key.caustics),
@@ -695,13 +543,9 @@ pub struct WaterMaterialExt {
     #[uniform(102)]
     pub swells: SwellSet,
     #[uniform(103)]
-    pub body_volumes: [SdfVolume; MAX_FOAM_BODIES],
+    pub body_volume: SdfVolume,
     #[texture(104, dimension = "3d", sample_type = "float", filterable = false)]
     pub body_sdf: Handle<Image>,
-    #[uniform(137)]
-    pub obstacle_volumes: [SdfVolume; MAX_OBSTACLE_VOLUMES],
-    #[texture(138, dimension = "3d", sample_type = "float", filterable = false)]
-    pub obstacle_sdf: Handle<Image>,
     #[uniform(105)]
     pub detail_settings: WaterDetail,
     #[uniform(106)]
@@ -719,49 +563,24 @@ pub struct WaterMaterialExt {
     pub chop_displacement: Handle<Image>,
     #[texture(112, dimension = "2d_array")]
     pub chop_derivatives: Handle<Image>,
-    #[texture(134, dimension = "2d_array")]
-    pub cap_derivatives: Handle<Image>,
     #[uniform(114)]
     pub terrain_field: WorldField,
     #[texture(115, sample_type = "float", filterable = false)]
     pub terrain_height: Handle<Image>,
     #[uniform(117)]
-    pub ocean_field: WorldField,
+    pub flood_field: WorldField,
     #[texture(116, sample_type = "float", filterable = false)]
-    pub ocean_depth: Handle<Image>,
+    pub flood_depth: Handle<Image>,
     #[uniform(118)]
     pub dynamic_params: DynamicParamBuffer,
     #[uniform(119)]
     pub wakes: WakeSet,
     #[uniform(120)]
     pub coast_settings: WaterCoast,
-    #[texture(121, sample_type = "float", filterable = false)]
-    pub surface_wave: Handle<Image>,
-    #[uniform(122)]
-    pub surface_wave_field: surface_wave::SurfaceWaveUniform,
-    #[texture(123, sample_type = "float", filterable = false)]
-    pub foam_advected: Handle<Image>,
-    #[uniform(124)]
-    pub foam_advected_field: surface_wave::SurfaceWaveUniform,
-    #[uniform(128)]
-    pub vt_frame: VtFrameParams,
-    #[texture(129, sample_type = "float", filterable = false)]
-    pub vt_table: Handle<Image>,
-    #[texture(130, sample_type = "float", filterable = false)]
-    pub vt_height_pool: Handle<Image>,
-    #[texture(131, sample_type = "float", filterable = false)]
-    pub vt_flow_pool: Handle<Image>,
-    #[texture(132, sample_type = "float", filterable = false)]
-    pub vt_distance_pool: Handle<Image>,
-    #[texture(133, sample_type = "float", filterable = false)]
-    pub vt_material_pool: Handle<Image>,
-    #[storage(136, read_only)]
-    pub body_materials: Handle<ShaderBuffer>,
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
     pub body_foam: bool,
-    pub obstacle_foam: bool,
     pub detail: bool,
     pub dye: bool,
     pub caustics: bool,
@@ -777,10 +596,8 @@ impl Default for WaterMaterialExt {
             params: default(),
             waves: default(),
             swells: default(),
-            body_volumes: [SdfVolume::default(); MAX_FOAM_BODIES],
+            body_volume: default(),
             body_sdf: default(),
-            obstacle_volumes: [SdfVolume::default(); MAX_OBSTACLE_VOLUMES],
-            obstacle_sdf: default(),
             detail_settings: default(),
             dye_settings: default(),
             caustics_settings: default(),
@@ -789,30 +606,17 @@ impl Default for WaterMaterialExt {
             swell_derivatives: default(),
             chop_displacement: default(),
             chop_derivatives: default(),
-            cap_derivatives: default(),
             terrain_field: default(),
             terrain_height: default(),
-            ocean_field: default(),
-            ocean_depth: default(),
+            flood_field: default(),
+            flood_depth: default(),
             dynamic_params: default(),
             wakes: default(),
             coast_settings: default(),
-            surface_wave: default(),
-            surface_wave_field: default(),
-            foam_advected: default(),
-            foam_advected_field: default(),
-            vt_frame: default(),
-            vt_table: default(),
-            vt_height_pool: default(),
-            vt_flow_pool: default(),
-            vt_distance_pool: default(),
-            vt_material_pool: default(),
-            body_materials: default(),
             foam: true,
             optics: true,
             ripples: true,
             body_foam: false,
-            obstacle_foam: false,
             detail: true,
             dye: true,
             caustics: true,
@@ -821,91 +625,6 @@ impl Default for WaterMaterialExt {
             coast: true,
             override_shader: None,
         }
-    }
-}
-
-impl WaterMaterialExt {
-    pub fn share_sea_state_from(&mut self, sea: &Self) {
-        let Self {
-            params,
-            waves,
-            swells,
-            detail_settings,
-            dye_settings,
-            caustics_settings,
-            fft_params,
-            swell_displacement,
-            swell_derivatives,
-            chop_displacement,
-            chop_derivatives,
-            cap_derivatives,
-            terrain_field,
-            terrain_height,
-            ocean_field,
-            ocean_depth,
-            wakes,
-            coast_settings,
-            surface_wave,
-            surface_wave_field,
-            foam_advected,
-            foam_advected_field,
-            foam,
-            optics,
-            ripples,
-            body_foam,
-            obstacle_foam,
-            obstacle_volumes,
-            obstacle_sdf,
-            detail,
-            dye,
-            caustics,
-            refract,
-            fft,
-            coast,
-            ..
-        } = self;
-        *params = WaterParams {
-            water_height: params.water_height,
-            clipmap_base_step: params.clipmap_base_step,
-            ocean_body: params.ocean_body,
-            reflection_sphere: params.reflection_sphere,
-            reflection_sphere_on: params.reflection_sphere_on,
-            ..sea.params
-        };
-        *waves = sea.waves;
-        *swells = sea.swells;
-        *detail_settings = sea.detail_settings;
-        *dye_settings = sea.dye_settings;
-        *caustics_settings = sea.caustics_settings;
-        *fft_params = sea.fft_params;
-        *swell_displacement = sea.swell_displacement.clone();
-        *swell_derivatives = sea.swell_derivatives.clone();
-        *chop_displacement = sea.chop_displacement.clone();
-        *chop_derivatives = sea.chop_derivatives.clone();
-        *cap_derivatives = sea.cap_derivatives.clone();
-        *terrain_field = sea.terrain_field;
-        *terrain_height = sea.terrain_height.clone();
-        *ocean_field = sea.ocean_field;
-        *ocean_depth = sea.ocean_depth.clone();
-        *wakes = sea.wakes;
-        *coast_settings = sea.coast_settings;
-        *surface_wave = sea.surface_wave.clone();
-        *surface_wave_field = sea.surface_wave_field;
-        *foam_advected = sea.foam_advected.clone();
-        *foam_advected_field = sea.foam_advected_field;
-        *foam = sea.foam;
-        *optics = sea.optics;
-        *ripples = sea.ripples;
-        *body_foam = sea.body_foam;
-        *obstacle_foam = sea.obstacle_foam;
-        *obstacle_volumes = sea.obstacle_volumes;
-        *obstacle_sdf = sea.obstacle_sdf.clone();
-        *detail = sea.detail;
-        *dye = sea.dye;
-        *caustics = sea.caustics;
-        *refract = sea.refract;
-        *fft = sea.fft;
-        *coast = sea.coast;
     }
 }
 
@@ -920,10 +639,6 @@ impl MaterialExtension for WaterMaterialExt {
 
     fn deferred_fragment_shader() -> ShaderRef {
         "embedded://world_water/shaders/water/water.wesl".into()
-    }
-
-    fn enable_prepass() -> bool {
-        false
     }
 
     fn specialize(
@@ -970,8 +685,6 @@ impl WaterSurface {
 const EMPTY_SDF: f32 = 1.0e6;
 const WHITECAP_BASE: f32 = 0.2;
 const WHITECAP_ENERGY: f32 = 0.6;
-const CAP_STRENGTH_SHARE: f32 = 0.4;
-const LIVE_FFT_PERIOD: f32 = 1.0;
 
 pub const MENISCUS_BAND_SCALE: f32 = 0.1;
 pub const MIN_MENISCUS_BAND: f32 = 1e-4;
@@ -1052,7 +765,7 @@ const WATER_SHADER_SOURCE: &str = include_str!("../shaders/water/water.wesl");
 const WATER_SLOTS: [ShaderSlot; 13] = [
     ShaderSlot {
         hook: ShaderHook::SurfaceDetail,
-        default: "    @if(WATER_DETAIL) {\n        let focal_px = view.viewport.w * 0.5 * view.clip_from_world[1][1];\n        let footprint = detail_footprint(ctx.p, pbr_input.N, view.world_position, focal_px);\n        let field = detail_field(ctx.p.xz, water.time, footprint, vt_bound_flow(ctx.p.xz));\n        ctx.detail = field.slope;\n        ctx.slope = ctx.detail * detail.normal_gain;\n        lean_cov = field.cov;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(ctx.p.xz, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy * body_material.waves.fft;\n        ctx.fft_foam = fft_s.z * body_material.waves.fft;\n    }\n",
+        default: "    @if(WATER_DETAIL) {\n        ctx.detail = detail_slope(ctx.p.xz, water.time, length(ctx.p - view.world_position));\n        ctx.slope = ctx.detail * detail.normal_gain;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(in.uv, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy;\n        ctx.fft_foam = fft_s.z;\n    }\n",
         locator: None,
     },
     ShaderSlot {
@@ -1062,7 +775,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::DepthSample,
-        default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        var probe = in.position;\n        @if(WATER_REFRACT) {\n            var refraction_strength: f32 = water.refraction * edge_fade;\n            @if(WATER_COAST) {\n                refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);\n            }\n            let disp = refracted_uv(ctx.slope, refraction_strength, surface_view_z);\n            bed_disp = uv_offset(disp);\n            probe = refracted_probe(in.position, disp);\n        }\n        var bed_ndc = prepass_depth(probe, 0u);\n        var behind_view_z = depth_ndc_to_view_z(bed_ndc);\n        if (surface_view_z < behind_view_z) {\n            probe = in.position;\n            bed_disp = vec2<f32>(0.0);\n            bed_ndc = prepass_depth(in.position, 0u);\n            behind_view_z = depth_ndc_to_view_z(bed_ndc);\n        }\n        if (bed_ndc <= 1.0e-5) {\n            bed_world = ctx.p + normalize(ctx.p - view.world_position) * water.optics.max_depth;\n        } else {\n            bed_world = bed_world_position(probe, bed_ndc);\n        }\n        optical_depth = clamp(distance(ctx.p, bed_world), 0.0, water.optics.max_depth);\n        vertical_depth = clamp(min(ctx.p.y - bed_world.y, geo_depth), 0.0, water.optics.max_depth);\n        ctx.depth = select(max(-surface_view_z, 0.0), optical_depth, front);\n",
+        default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        var probe = in.position;\n        @if(WATER_REFRACT) {\n            var refraction_strength: f32 = water.refraction * edge_fade;\n            @if(WATER_COAST) {\n                refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);\n            }\n            let disp = refracted_uv(ctx.slope, refraction_strength, surface_view_z);\n            bed_disp = uv_offset(disp);\n            probe = refracted_probe(in.position, disp);\n        }\n        var bed_ndc = prepass_depth(probe, 0u);\n        var behind_view_z = depth_ndc_to_view_z(bed_ndc);\n        if (surface_view_z < behind_view_z) {\n            probe = in.position;\n            bed_disp = vec2<f32>(0.0);\n            bed_ndc = prepass_depth(in.position, 0u);\n            behind_view_z = depth_ndc_to_view_z(bed_ndc);\n        }\n        bed_uv = frag_coord_to_uv(probe.xy);\n        bed_world = bed_world_position(probe, bed_ndc);\n        optical_depth = clamp(distance(ctx.p, bed_world), 0.0, water.optics.max_depth);\n        vertical_depth = clamp(min(ctx.p.y - bed_world.y, geo_depth), 0.0, water.optics.max_depth);\n        ctx.depth = select(max(-surface_view_z, 0.0), optical_depth, front);\n",
         locator: None,
     },
     ShaderSlot {
@@ -1102,7 +815,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::PostLighting,
-        default: "    if (front) {\n        let eye = reflection_eye(view.world_position, ctx.p, pbr_input.V, water_body_reflection_sphere(body_material, water.reflection_sphere), water_body_reflection_enabled(body_material, water.reflection_sphere_on));\n        let sky = sky_reflection(eye, pbr_input.N, water.optics);\n        var mirror = sky * WATER_SKY_GAIN;\n        let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);\n        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {\n            if (mirror_weight > WATER_MIRROR_SSR_FLOOR) {\n                let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);\n                mirror = mix(mirror, ssr.rgb, ssr.a);\n            }\n        }\n        out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);\n    }\n",
+        default: "    if (front) {\n        let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);\n        var mirror = sky * WATER_SKY_GAIN;\n        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {\n            let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);\n            mirror = mix(mirror, ssr.rgb, ssr.a);\n        }\n        let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);\n        out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);\n    }\n",
         locator: None,
     },
     ShaderSlot {
@@ -1191,45 +904,47 @@ pub(crate) fn setup_water_surface(
             detail_settings: sea_state.detail,
             dye_settings: sea_state.dye,
             caustics_settings: sea_state.caustics,
+            body_volume: SdfVolume::from_bounds(
+                Vec3::splat(-0.5),
+                Vec3::splat(0.5),
+                Vec3::splat(2.0),
+            ),
             body_sdf: empty_sdf_image(&mut images),
-            obstacle_sdf: empty_sdf_image(&mut images),
             terrain_height: placeholder_terrain_image(&mut images),
-            ocean_depth: scalar_placeholder_image(&mut images, 1.0),
-            surface_wave: scalar_placeholder_image(&mut images, 0.0),
-            foam_advected: scalar_placeholder_image(&mut images, 0.0),
+            flood_depth: scalar_placeholder_image(&mut images, 1.0),
             swell_displacement: placeholder.clone(),
             swell_derivatives: placeholder.clone(),
             chop_displacement: placeholder.clone(),
             chop_derivatives: placeholder.clone(),
-            cap_derivatives: placeholder.clone(),
             ..default()
         },
     };
-    let mut material = template.clone();
-    material.extension.params.clipmap_base_step = CLIPMAP_BASE_STEP;
-    let sea_material = water_materials.add(material);
+    let ring_materials: Vec<Handle<WaterMaterial>> = (0..CLIPMAP_RINGS)
+        .map(|ring| {
+            let mut material = template.clone();
+            material.extension.params.swell_edge_length = ring_step(ring);
+            water_materials.add(material)
+        })
+        .collect();
     commands.insert_resource(WaterSurface {
-        material: sea_material.clone(),
-        ring_materials: vec![],
+        material: ring_materials[0].clone(),
+        ring_materials: ring_materials[1..].to_vec(),
     });
     commands.insert_resource(FftWaterTextures {
         ready: false,
-        live: false,
         swell_displacement: placeholder.clone(),
         swell_derivatives: placeholder.clone(),
         chop_displacement: placeholder.clone(),
-        chop_derivatives: placeholder.clone(),
-        cap_derivatives: placeholder,
-        ..default()
+        chop_derivatives: placeholder,
     });
-    commands.insert_resource(spawn_fft_bake(!quality.fft_live));
+    commands.insert_resource(spawn_fft_bake());
     for ring in 0..CLIPMAP_RINGS {
         let base = (
             Name::new(format!("Sea Ring {ring}")),
             Sea,
             SeaRing(ring),
             Transform::from_xyz(0.0, sea_state.sea_level, 0.0),
-            MeshMaterial3d(sea_material.clone()),
+            MeshMaterial3d(ring_materials[ring as usize].clone()),
             NotShadowCaster,
         );
         if ring == 0 {
@@ -1253,158 +968,6 @@ pub(crate) fn setup_water_surface(
                 offset: IVec2::ZERO,
             },
         ));
-    }
-}
-
-#[derive(Default)]
-pub struct WaterPlaceholders {
-    pub frame: VtFrameParams,
-    pub vat: Handle<Image>,
-    pub height_pool: Handle<Image>,
-    pub flow_pool: Handle<Image>,
-    pub distance_pool: Handle<Image>,
-    pub material_pool: Handle<Image>,
-    pub body_sdf: Handle<Image>,
-    pub obstacle_sdf: Handle<Image>,
-    pub swell_stack: Handle<Image>,
-}
-
-fn vt_placeholder_image(images: &mut Assets<Image>, format: TextureFormat) -> Handle<Image> {
-    let channels = match format {
-        TextureFormat::R32Float => 1,
-        TextureFormat::Rg32Float => 2,
-        _ => 4,
-    };
-    images.add(Image::new(
-        Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        vec![0u8; channels * 4],
-        format,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    ))
-}
-
-pub fn create_water_placeholders(images: &mut Assets<Image>) -> WaterPlaceholders {
-    WaterPlaceholders {
-        frame: VtFrameParams {
-            world_min: IVec2::ZERO,
-            span: 1,
-            tile_world_size: vt_tile_world_size(0),
-            pad0: 0,
-            lod1_world_size: vt_tile_world_size(1),
-        },
-        vat: vt_placeholder_image(images, TextureFormat::Rgba32Float),
-        height_pool: vt_placeholder_image(images, TextureFormat::R32Float),
-        flow_pool: vt_placeholder_image(images, TextureFormat::Rg32Float),
-        distance_pool: vt_placeholder_image(images, TextureFormat::R32Float),
-        material_pool: vt_placeholder_image(images, TextureFormat::Rg32Float),
-        body_sdf: empty_sdf_image(images),
-        obstacle_sdf: empty_sdf_image(images),
-        swell_stack: images.add(fft_placeholder_image()),
-    }
-}
-
-pub(crate) fn bind_water_placeholders(
-    mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-    mut placeholders: Local<Option<WaterPlaceholders>>,
-) {
-    let holder = placeholders.get_or_insert_with(|| create_water_placeholders(&mut images));
-    for (_, material) in materials.iter_mut() {
-        let extension = &mut material.extension;
-        if extension.vt_table == Handle::default() {
-            extension.vt_frame = holder.frame;
-            extension.vt_table = holder.vat.clone();
-            extension.vt_height_pool = holder.height_pool.clone();
-            extension.vt_flow_pool = holder.flow_pool.clone();
-            extension.vt_distance_pool = holder.distance_pool.clone();
-            extension.vt_material_pool = holder.material_pool.clone();
-        }
-        if extension.body_sdf == Handle::default() {
-            extension.body_sdf = holder.body_sdf.clone();
-        }
-        if extension.obstacle_sdf == Handle::default() {
-            extension.obstacle_sdf = holder.obstacle_sdf.clone();
-        }
-        if extension.swell_displacement == Handle::default() {
-            extension.swell_displacement = holder.swell_stack.clone();
-            extension.swell_derivatives = holder.swell_stack.clone();
-            extension.chop_displacement = holder.swell_stack.clone();
-            extension.chop_derivatives = holder.swell_stack.clone();
-            extension.cap_derivatives = holder.swell_stack.clone();
-        }
-    }
-}
-
-pub fn encode_water_body_materials(slots: &[WaterBodyMaterial]) -> Vec<u8> {
-    let mut buffer = DynamicStorageBuffer::new_with_alignment(Vec::new(), 32);
-    for slot in slots {
-        buffer
-            .write(slot)
-            .expect("a body material table always encodes");
-    }
-    buffer.into_inner()
-}
-
-pub(crate) fn sync_water_body_materials(
-    bodies: Option<Res<WaterBodies>>,
-    mut buffers: ResMut<Assets<ShaderBuffer>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-    mut table: Local<Option<(Handle<ShaderBuffer>, Vec<u8>)>>,
-) {
-    let slots = match bodies.as_deref() {
-        Some(bodies) => bodies.material_slots(),
-        None => vec![WaterBodyMaterial::default()],
-    };
-    let bytes = encode_water_body_materials(&slots);
-    let handle = match table.as_mut() {
-        Some((handle, cached)) => {
-            if *cached != bytes {
-                if let Some(mut buffer) = buffers.get_mut(&*handle) {
-                    buffer.clear();
-                    buffer.extend_from_slice(&bytes);
-                }
-                *cached = bytes;
-            }
-            handle.clone()
-        }
-        None => {
-            let handle = buffers.add(ShaderBuffer::new(
-                bytes.clone(),
-                RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-            ));
-            *table = Some((handle.clone(), bytes));
-            handle
-        }
-    };
-    for (_, material) in materials.iter_mut() {
-        if material.extension.body_materials != handle {
-            material.extension.body_materials = handle.clone();
-        }
-    }
-}
-
-fn live_fft_params(base: FftWaterParams, cascades: &[FftCascade; 3]) -> FftWaterParams {
-    let (swell, mid, cap) = (cascades[0], cascades[1], cascades[2]);
-    FftWaterParams {
-        swell_tile_size: swell.tile_size,
-        swell_period: LIVE_FFT_PERIOD,
-        swell_fade_start: swell.fade_start,
-        swell_fade_end: swell.fade_end,
-        chop_tile_size: mid.tile_size,
-        chop_period: LIVE_FFT_PERIOD,
-        chop_fade_start: mid.fade_start,
-        chop_fade_end: mid.fade_end,
-        cap_tile_size: cap.tile_size,
-        cap_period: LIVE_FFT_PERIOD,
-        cap_fade_start: cap.fade_start,
-        cap_fade_end: cap.fade_end,
-        frames: 1,
-        ..base
     }
 }
 
@@ -1440,14 +1003,8 @@ pub(crate) fn sync_water_params(
         let mut fft_params = material.extension.fft_params;
         fft_params.swell_strength = swell_strength;
         fft_params.chop_strength = chop_strength;
-        fft_params.cap_strength = chop_strength * CAP_STRENGTH_SHARE;
         fft_params.whitecap_gain =
             WHITECAP_BASE + WHITECAP_ENERGY * sea_state.effective_wave_energy();
-        if let Some(textures) = &fft_textures {
-            if textures.live {
-                fft_params = live_fft_params(fft_params, &textures.cascades);
-            }
-        }
         material.extension.fft_params = fft_params;
         if let Some(textures) = &fft_textures {
             if textures.ready {
@@ -1455,7 +1012,6 @@ pub(crate) fn sync_water_params(
                 material.extension.swell_derivatives = textures.swell_derivatives.clone();
                 material.extension.chop_displacement = textures.chop_displacement.clone();
                 material.extension.chop_derivatives = textures.chop_derivatives.clone();
-                material.extension.cap_derivatives = textures.cap_derivatives.clone();
             }
             material.extension.fft =
                 textures.ready && sea_state.fft_enabled && sea_state.swells_enabled;
@@ -1497,12 +1053,8 @@ mod tests {
         let water = include_str!("../shaders/water/water.wesl");
         assert!(
             water.contains(
-                "water_body_reflection_sphere(body_material, water.reflection_sphere)"
+                "sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics)"
             ),
-            "water.wesl must take the reflection sphere from the body material table"
-        );
-        assert!(
-            water.contains("sky_reflection(eye, pbr_input.N, water.optics)"),
             "water.wesl must route the reflection through the sphere-corrected eye"
         );
     }
@@ -1554,30 +1106,9 @@ mod tests {
 
     #[test]
     fn params_uniform_embeds_the_shared_optics() {
-        assert_eq!(WaterParams::min_size().get(), 208);
+        assert_eq!(WaterParams::min_size().get(), 192);
         let source = include_str!("../shaders/water/types.wesl");
         assert!(source.contains("optics: WaterOptics,"));
-    }
-
-    #[test]
-    fn the_body_material_table_strides_by_its_entry() {
-        let mut slots = vec![WaterBodyMaterial::default(); 3];
-        slots[2].waves.gerstner = 0.25;
-        slots[2].reflection_sphere = Vec4::new(1.0, 2.0, 3.0, 4.0);
-        let bytes = encode_water_body_materials(&slots);
-        let stride = WaterBodyMaterial::min_size().get() as usize;
-        assert_eq!(bytes.len(), stride * 3);
-        let field = |slot: usize, index: usize| {
-            let start = slot * stride + index * 4;
-            f32::from_le_bytes(bytes[start..start + 4].try_into().unwrap())
-        };
-        assert_eq!(field(2, 0), 0.25, "the first field lands in its own slot");
-        assert_eq!(
-            field(2, stride / 4 - 1),
-            4.0,
-            "the reflection sphere's radius closes the entry"
-        );
-        assert_eq!(field(0, 0), 1.0, "an untouched slot keeps the ocean weights");
     }
 
     #[test]
@@ -1741,15 +1272,7 @@ mod tests {
             "the shader must know the baked tile resolution to pick a mip"
         );
         assert!(
-            source.contains(&format!(
-                "const FFT_VERTEX_TEXEL_STEPS: f32 = {FFT_VERTEX_TEXEL_STEPS:.1};"
-            )),
-            "the shader must know how wide a mip texel has to be to survive the mesh"
-        );
-        assert!(
-            source.contains(
-                "max(log2(edge_len * FFT_VERTEX_TEXEL_STEPS * FFT_TILE_TEXELS / tile_size), 0.0)"
-            ),
+            source.contains("max(log2(edge_len * FFT_TILE_TEXELS / tile_size), 0.0)"),
             "the mip must track the ring's vertex spacing"
         );
         assert!(
@@ -1760,27 +1283,19 @@ mod tests {
     }
 
     #[test]
-    fn a_ring_never_samples_chop_finer_than_twice_its_own_step() {
-        assert!(
-            FFT_VERTEX_TEXEL_STEPS >= 2.0,
-            "a mesh step only carries a wave twice as long, so the sampled texel must span at \
-             least two steps or the ring aliases it and disagrees with its finer neighbour"
-        );
-    }
-
-    #[test]
-    fn the_shader_mirrors_the_clipmap_band_limit() {
-        let source = include_str!("../shaders/water/swell_types.wesl");
+    fn the_vertex_mip_ramp_spans_exactly_one_clipmap_ring() {
+        use crate::render::mesh::CLIPMAP_RING_CELLS;
+        let source = include_str!("../shaders/water/fft.wesl");
         assert!(
             source.contains(&format!(
-                "const CLIPMAP_RING_HALF_CELLS: f32 = {:.1};",
+                "const FFT_RING_HALF_CELLS: f32 = {:.1};",
                 (CLIPMAP_RING_CELLS / 2) as f32
             )),
-            "the band limit must ramp across exactly one clipmap ring"
+            "the mip ramp must reach the next ring's mip exactly at the ring edge"
         );
         assert!(
-            source.contains("max(footprint / CLIPMAP_RING_HALF_CELLS, base_step)"),
-            "the band limit must follow the vertex's own distance to the viewer, not its ring"
+            source.contains("base + smoothstep(FFT_RING_BLEND, 1.0, outer)"),
+            "the mip must blend across the ring boundary instead of stepping"
         );
     }
 
@@ -1866,7 +1381,6 @@ mod tests {
             "blend_b",
             "normal_gain",
             "foam_gain",
-            "lean_gain",
         ] {
             assert!(
                 source.contains(&format!("{field}:")),
@@ -1874,37 +1388,6 @@ mod tests {
             );
         }
         assert!(source.contains("@binding(105)"));
-    }
-
-    #[test]
-    fn unresolved_detail_becomes_roughness_instead_of_a_mirror() {
-        let detail = include_str!("../shaders/water/detail.wesl");
-        assert!(
-            detail.contains("detail_resolved(slow_wavelength, footprint)"),
-            "each detail octave must be kept only while the pixel footprint resolves it"
-        );
-        assert!(
-            detail.contains("(1.0 - slow_kept)"),
-            "the discarded fraction of an octave must be handed to the LEAN covariance"
-        );
-        assert!(
-            detail.contains("atan2(align.y, align.x)"),
-            "hex tiles must rotate toward the local flow"
-        );
-        assert!(
-            detail.contains("lean_scale * lean_scale"),
-            "the LEAN covariance must carry the same normal gain the kept octaves get, or the \
-             roughness it replaces is far rougher than the normals it stands in for"
-        );
-        let water = include_str!("../shaders/water/water.wesl");
-        assert!(
-            water.contains("lean_eigen(lean_cov)"),
-            "the LEAN covariance must reach the fragment shader"
-        );
-        assert!(
-            water.contains("lean_perceptual_roughness(lean, detail.lean_gain)"),
-            "LEAN must broaden the specular roughness instead of leaving a mirror"
-        );
     }
 
     #[test]
@@ -1941,7 +1424,7 @@ mod tests {
 
     #[test]
     fn fft_uniform_matches_the_shader_layout() {
-        assert_eq!(FftWaterParams::min_size().get(), 80);
+        assert_eq!(FftWaterParams::min_size().get(), 56);
         let source = include_str!("../shaders/water/fft_types.wesl");
         for field in [
             "swell_tile_size",
@@ -1954,11 +1437,6 @@ mod tests {
             "chop_strength",
             "chop_fade_start",
             "chop_fade_end",
-            "cap_tile_size",
-            "cap_period",
-            "cap_strength",
-            "cap_fade_start",
-            "cap_fade_end",
             "whitecap_threshold",
             "whitecap_gain",
             "frames",
@@ -1968,7 +1446,7 @@ mod tests {
                 "fft_types.wesl is missing the `{field}` field"
             );
         }
-        for binding in ["@binding(108)", "@binding(109)", "@binding(110)", "@binding(111)", "@binding(112)", "@binding(113)", "@binding(134)"] {
+        for binding in ["@binding(108)", "@binding(109)", "@binding(110)", "@binding(111)", "@binding(112)", "@binding(113)"] {
             assert!(source.contains(binding), "fft_types.wesl is missing {binding}");
         }
     }
@@ -1988,7 +1466,7 @@ mod tests {
     fn params_carry_the_refraction_strength() {
         let source = include_str!("../shaders/water/types.wesl");
         assert!(source.contains("refraction: f32,"));
-        assert_eq!(WaterParams::min_size().get(), 208);
+        assert_eq!(WaterParams::min_size().get(), 192);
     }
 
     #[test]
@@ -2024,7 +1502,7 @@ mod tests {
 
     #[test]
     fn coast_uniform_matches_the_shader_layout() {
-        assert_eq!(WaterCoast::min_size().get(), 40);
+        assert_eq!(WaterCoast::min_size().get(), 32);
         let source = include_str!("../shaders/water/coast.wesl");
         for field in [
             "swash_amplitude",
@@ -2034,7 +1512,6 @@ mod tests {
             "feather_depth",
             "foam_bands",
             "lap_scale",
-            "swell_dir",
         ] {
             assert!(
                 source.contains(&format!("{field}:")),
@@ -2042,57 +1519,6 @@ mod tests {
             );
         }
         assert!(source.contains("@binding(120)"));
-    }
-
-    #[test]
-    fn the_cliff_response_mirrors_its_rust_constants() {
-        let source = include_str!("../shaders/water/coast.wesl");
-        assert!(
-            source.contains("smoothstep(COAST_CLIFF_SLOPE_LOW, COAST_CLIFF_SLOPE_HIGH"),
-            "a face only counts as a cliff once it turns up past the beach's own slope"
-        );
-        assert!(
-            source.contains("mix(damp, 1.0 + COAST_CLIFF_SURGE * wave.impact, wave.cliff)"),
-            "a cliff must hand back the wave energy the beach would have damped"
-        );
-        assert!(
-            source.contains("coast.swell_dir - 2.0 * dot(coast.swell_dir, seaward) * seaward"),
-            "the clapotis rides the swell reflected off the cliff face"
-        );
-        assert!(
-            source.contains("coast_cliff_impact(cliff, landward)"),
-            "a swell strikes a face by travelling landward, never seaward"
-        );
-        assert!(
-            source.contains("const COAST_CLIFF_STENCIL: f32 = 2.5;"),
-            "a face must be felt a whole stencil away, not one terrain texel away"
-        );
-        assert!(
-            source.contains("wave.impact * churn * lace"),
-            "impact must reach the foam once, or an oblique face foams nothing at all"
-        );
-    }
-
-    #[test]
-    fn the_cliff_faces_only_the_swell_that_runs_at_it() {
-        let mut swells = SwellSet::default();
-        swells.count = 2;
-        swells.waves[0] = SwellWave {
-            direction: Vec2::Y,
-            amplitude: 0.2,
-            ..SwellWave::default()
-        };
-        swells.waves[1] = SwellWave {
-            direction: Vec2::X,
-            amplitude: 1.0,
-            ..SwellWave::default()
-        };
-        assert!(swells.dominant_direction().angle_to(Vec2::X) < 0.3);
-    }
-
-    #[test]
-    fn a_flat_sea_still_faces_somewhere() {
-        assert_eq!(SwellSet::default().dominant_direction(), Vec2::Y);
     }
 
     #[test]
@@ -2129,213 +1555,6 @@ mod tests {
         );
         assert!(coast.swash_at(0.0, std::f32::consts::FRAC_PI_2) > 0.0);
         assert_eq!(coast.swash_at(10.0, std::f32::consts::FRAC_PI_2), 0.0, "no lap in deep water");
-    }
-
-    #[test]
-    fn waves_shorten_as_they_shoal() {
-        let coast = WaterCoast::default();
-        let cutoff = coast.cutoff_depth();
-        assert!((coast.wavenumber(cutoff * 3.0) - coast.wavenumber0()).abs() < 1.0e-5);
-        assert!((coast.wavenumber(cutoff) - coast.wavenumber0()).abs() < 1.0e-5);
-        let mid = coast.wavenumber(cutoff * 0.25);
-        assert!(mid > coast.wavenumber0());
-        assert!((mid / coast.wavenumber0() - 2.0).abs() < 1.0e-4, "k scales as 1/sqrt(h)");
-        assert!(coast.wavenumber(0.0) >= mid);
-    }
-
-    #[test]
-    fn the_shoal_phase_is_monotonic_and_smooth_across_the_cutoff() {
-        let coast = WaterCoast::default();
-        let cutoff = coast.cutoff_depth();
-        let step = cutoff / 200.0;
-        let mut previous = coast.shoal_phase(cutoff * 0.2, 0.4);
-        let mut previous_rate = 0.0;
-        let mut depth = cutoff * 0.2;
-        while depth < cutoff * 2.0 {
-            depth += step;
-            let phase = coast.shoal_phase(depth, 0.4);
-            assert!(phase > previous, "phase must grow offshore at {depth} m");
-            let rate = (phase - previous) / step;
-            if previous_rate > 0.0 {
-                assert!(
-                    (rate - previous_rate).abs() <= 0.1 * previous_rate,
-                    "phase gradient jumps at {depth} m: {rate} after {previous_rate}"
-                );
-            }
-            previous_rate = rate;
-            previous = phase;
-        }
-    }
-
-    #[test]
-    fn the_crest_steepens_only_where_the_wave_breaks() {
-        let coast = WaterCoast::default();
-        assert!((coast.break_skew(0.0) - COAST_CREST_SKEW).abs() < 1.0e-6);
-        assert!(coast.break_skew(0.5) < coast.break_skew(0.0));
-        assert_eq!(coast.break_skew(COAST_BREAK_DEPTH), 0.0);
-        assert_eq!(coast.break_skew(9.0), 0.0);
-    }
-
-    #[test]
-    fn a_skewed_crest_peaks_early() {
-        let coast = WaterCoast::default();
-        assert!((coast.crest(std::f32::consts::FRAC_PI_2, 0.0) - 1.0).abs() < 1.0e-6);
-        let mut peak = f32::MIN;
-        let mut peak_phase = 0.0;
-        for step in 0..4096 {
-            let phase = step as f32 * TAU / 4096.0;
-            let value = coast.crest(phase, COAST_CREST_SKEW);
-            if value > peak {
-                peak = value;
-                peak_phase = phase;
-            }
-        }
-        assert!(peak > 1.0, "the skew must add height to the crest");
-        assert!(
-            peak_phase < std::f32::consts::FRAC_PI_2,
-            "the crest leans shoreward, peaked at {peak_phase}"
-        );
-    }
-
-    #[test]
-    fn the_backwash_gate_opens_only_where_the_wave_breaks() {
-        let coast = WaterCoast::default();
-        assert!((coast.backwash_gate(0.0) - 1.0).abs() < 1.0e-6, "the beach drains");
-        assert!(coast.backwash_gate(0.6) < coast.backwash_gate(0.3));
-        assert!(coast.backwash_gate(0.6) > 0.0 && coast.backwash_gate(0.6) < 1.0);
-        assert_eq!(coast.backwash_gate(COAST_BACKWASH_DEPTH), 0.0, "offshore the lap is symmetric");
-        assert_eq!(coast.backwash_gate(9.0), 0.0);
-    }
-
-    #[test]
-    fn the_bore_is_a_sharp_crest_over_a_long_drawdown() {
-        let coast = WaterCoast::default();
-        let phases: Vec<f32> = (0..4096).map(|step| step as f32 * TAU / 4096.0).collect();
-        let extremes = |gate: f32| {
-            let values: Vec<f32> = phases
-                .iter()
-                .map(|phase| coast.runup(*phase, COAST_CREST_SKEW, gate))
-                .collect();
-            let peak = values.iter().cloned().fold(f32::MIN, f32::max);
-            let trough = values.iter().cloned().fold(f32::MAX, f32::min);
-            (peak, trough)
-        };
-        let (bore_peak, bore_trough) = extremes(1.0);
-        let (lap_peak, lap_trough) = extremes(0.0);
-        assert!(bore_peak > 0.6, "the bore stands up, got {bore_peak}");
-        assert!(
-            bore_trough < -0.1,
-            "the backwash draws the level below still water, got {bore_trough}"
-        );
-        let bore_swing = bore_peak / -bore_trough;
-        let lap_swing = lap_peak / -lap_trough;
-        assert!(
-            bore_swing > lap_swing * 2.0,
-            "the shallow profile is one-sided where the deep lap is symmetric: {bore_swing} against {lap_swing}"
-        );
-    }
-
-    #[test]
-    fn the_bore_blends_in_without_a_step() {
-        let coast = WaterCoast::default();
-        let mut previous = coast.swash_at(2.0, 1.0);
-        let mut depth = 2.0;
-        while depth > 0.0 {
-            depth -= 0.005;
-            let value = coast.swash_at(depth, 1.0);
-            assert!(
-                (value - previous).abs() < 0.01,
-                "the swash steps at {depth} m: {value} after {previous}"
-            );
-            previous = value;
-        }
-    }
-
-    #[test]
-    fn the_runup_slope_is_the_runup() {
-        let coast = WaterCoast::default();
-        for gate in [0.0, 0.5, 1.0] {
-            for skew in [0.0, COAST_CREST_SKEW] {
-                for step in 1..64 {
-                    let phase = step as f32 * TAU / 64.0;
-                    if phase.sin() < 0.1 {
-                        continue;
-                    }
-                    let h = 1.0e-3;
-                    let numeric = (coast.runup(phase + h, skew, gate)
-                        - coast.runup(phase - h, skew, gate))
-                        / (2.0 * h);
-                    let analytic = coast.runup_slope(phase, skew, gate);
-                    assert!(
-                        (numeric - analytic).abs() < 1.0e-2,
-                        "the slope disagrees with the height at {phase}: {analytic} vs {numeric}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_backwash_leaves_foam_on_the_foreshore() {
-        let coast = WaterCoast {
-            swash_reach: 0.6,
-            ..default()
-        };
-        for (rest_depth, floor) in [(-0.3, 0.25), (-0.15, 0.5), (-0.05, 0.5), (0.05, 0.5)] {
-            let gate = coast.backwash_gate(rest_depth);
-            let skew = coast.break_skew(rest_depth);
-            let band = coast.lap_band(rest_depth);
-            let peak = (0..512)
-                .map(|step| coast.backwash_foam(step as f32 * TAU / 512.0, skew, gate, band, 0.5))
-                .fold(0.0_f32, f32::max);
-            assert!(
-                peak > floor,
-                "the foreshore at rest depth {rest_depth} barely froths: peak {peak}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_runup_slope_reaches_its_normalising_peak() {
-        let coast = WaterCoast::default();
-        let peak = (0..512)
-            .map(|step| coast.runup_slope(step as f32 * TAU / 512.0, 0.0, 1.0).abs())
-            .fold(0.0_f32, f32::max);
-        assert!(
-            (peak - COAST_RUNUP_SLOPE_PEAK).abs() < 0.15,
-            "the bore's steepest slope is {peak}, so the foam normalization by \
-             {COAST_RUNUP_SLOPE_PEAK} no longer maps it onto full scale"
-        );
-    }
-
-    #[test]
-    fn the_cpu_coast_mirrors_the_shader() {
-        let source = include_str!("../shaders/water/coast.wesl");
-        assert!(source.contains("sin(phase) + skew * sin(2.0 * phase)"));
-        assert!(source.contains("cos(phase) + 2.0 * skew * cos(2.0 * phase)"));
-        assert!(source.contains("mix(lap, coast_bore(phase) + coast_drawdown(phase), gate)"));
-        assert!(
-            source.contains("mix(lap, coast_bore_slope(phase) + coast_drawdown_slope(phase), gate)")
-        );
-        assert!(source.contains(&format!("COAST_GRAVITY: f32 = {COAST_GRAVITY}")));
-        assert!(source.contains(&format!("COAST_CREST_SKEW: f32 = {COAST_CREST_SKEW}")));
-        for (name, value) in [
-            ("COAST_BREAK_DEPTH", COAST_BREAK_DEPTH),
-            ("COAST_SHOAL_FLOOR", COAST_SHOAL_FLOOR),
-            ("COAST_BACKWASH_DEPTH", COAST_BACKWASH_DEPTH),
-            ("COAST_BORE_SHARPNESS", COAST_BORE_SHARPNESS),
-            ("COAST_BACKWASH_GAIN", COAST_BACKWASH_GAIN),
-            ("COAST_BACKWASH_LAG", COAST_BACKWASH_LAG),
-            ("COAST_RIB_FLOOR", COAST_RIB_FLOOR),
-            ("COAST_RUNUP_SLOPE_PEAK", COAST_RUNUP_SLOPE_PEAK),
-            ("COAST_BACKWASH_FOAM_GAIN", COAST_BACKWASH_FOAM_GAIN),
-            ("COAST_BORE_FRONT_GAIN", COAST_BORE_FRONT_GAIN),
-            ("COAST_BORE_FRONT_SHARP", COAST_BORE_FRONT_SHARP),
-        ] {
-            let spelling = format!("{name}: f32 = {value}");
-            assert!(source.contains(&spelling), "{spelling} is missing");
-        }
-        assert!(source.contains("let draining = pow(max(-rate, 0.0), 1.5);"));
     }
 
     #[test]
@@ -2430,43 +1649,6 @@ mod tests {
         let sea = app.world().resource::<SeaState>();
         assert!(!sea.tides_enabled);
         assert_eq!(sea.sea_level, sea.base_level);
-    }
-
-    #[test]
-    fn an_unset_binding_gets_a_placeholder_of_its_own_dimension() {
-        let mut materials = Assets::<WaterMaterial>::default();
-        let handle = materials.add(WaterMaterial::default());
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .insert_resource(materials)
-            .insert_resource(Assets::<Image>::default())
-            .add_systems(Update, bind_water_placeholders);
-        app.update();
-
-        let world = app.world();
-        let extension = &world
-            .resource::<Assets<WaterMaterial>>()
-            .get(&handle)
-            .unwrap()
-            .extension;
-        let images = world.resource::<Assets<Image>>();
-        assert_eq!(
-            images
-                .get(&extension.body_sdf)
-                .expect("the hull field placeholder exists")
-                .texture_descriptor
-                .dimension,
-            TextureDimension::D3,
-            "binding 104 is a volume, so bevy's flat fallback image is rejected by wgpu"
-        );
-        let swell = images
-            .get(&extension.swell_displacement)
-            .expect("the swell placeholder exists");
-        assert!(
-            swell.texture_descriptor.size.depth_or_array_layers > 1,
-            "the swell bindings are arrays, so a single-layer view is rejected by wgpu"
-        );
-        assert_ne!(extension.vt_table, Handle::default());
     }
 
     #[test]
@@ -2638,42 +1820,7 @@ mod tests {
     }
 
     #[test]
-    fn the_vertex_band_limit_is_continuous_across_ring_borders() {
-        use crate::render::mesh::ring_step;
-        let east = |distance: f32| clipmap_edge_length(CLIPMAP_BASE_STEP, Vec2::new(distance, 0.0), Vec2::ZERO);
-        assert_eq!(
-            clipmap_edge_length(CLIPMAP_BASE_STEP, Vec2::ZERO, Vec2::ZERO),
-            CLIPMAP_BASE_STEP,
-            "the ring a viewer stands in keeps the base step"
-        );
-        assert_eq!(
-            clipmap_edge_length(0.0, Vec2::new(500.0, 0.0), Vec2::ZERO),
-            0.0,
-            "an inland surface is not a clipmap and must not band-limit"
-        );
-        for ring in 0..CLIPMAP_RINGS {
-            let step = ring_step(ring);
-            assert!(
-                (east(32.0 * step) - step).abs() < 1.0e-6,
-                "ring {ring} must band-limit to its own spacing at its outer border"
-            );
-            if ring > 0 {
-                assert!(
-                    (east(16.0 * step) - ring_step(ring - 1)).abs() < 1.0e-6,
-                    "ring {ring} must meet the finer ring at that ring's spacing"
-                );
-            }
-        }
-        let mut previous = 0.0;
-        for metre in 0..2000 {
-            let edge = east(metre as f32 * 0.25);
-            assert!(edge >= previous - 1.0e-6, "the band limit must never shrink");
-            previous = edge;
-        }
-    }
-
-    #[test]
-    fn every_sea_ring_shares_one_clipmap_material() {
+    fn every_sea_ring_carries_its_own_edge_length() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(SeaState::default())
@@ -2686,35 +1833,31 @@ mod tests {
 
         let handles: Vec<Handle<WaterMaterial>> = app
             .world()
-            .iter_entities()
-            .filter(|entity| entity.get::<Sea>().is_some())
-            .filter_map(|entity| entity.get::<MeshMaterial3d<WaterMaterial>>())
-            .map(|bound| bound.0.clone())
+            .resource::<WaterSurface>()
+            .all()
+            .cloned()
             .collect();
         assert_eq!(handles.len(), CLIPMAP_RINGS as usize);
         let unique: std::collections::HashSet<_> = handles.iter().collect();
         assert_eq!(
             unique.len(),
-            1,
-            "one material serves every ring, so a frame dirties it once"
+            handles.len(),
+            "each ring owns its own material"
         );
         let materials = app.world().resource::<Assets<WaterMaterial>>();
-        let material = materials
-            .get(handles.first().expect("a ring material"))
-            .expect("the ring material");
+        for (ring, handle) in handles.iter().enumerate() {
+            let material = materials.get(handle).expect("the ring material");
+            assert!(
+                (material.extension.params.swell_edge_length - ring_step(ring as u32)).abs()
+                    < 1.0e-6,
+                "ring {ring} must damp swells at its own vertex spacing"
+            );
+        }
+        assert_eq!(nyquist_wave_damp(40.0, ring_step(0)), 1.0);
         assert!(
-            (material.extension.params.clipmap_base_step - CLIPMAP_BASE_STEP).abs() < 1.0e-6,
-            "every ring derives its own step from the base, so none carries its own constant"
-        );
-        assert_eq!(nyquist_wave_damp(40.0, ring_step_of(0)), 1.0);
-        assert!(
-            nyquist_wave_damp(40.0, ring_step_of(CLIPMAP_RINGS - 1)) < 1.0e-3,
+            nyquist_wave_damp(40.0, ring_step(CLIPMAP_RINGS - 1)) < 1.0e-3,
             "a swell a coarse ring cannot resolve has to be filtered out"
         );
-    }
-
-    fn ring_step_of(ring: u32) -> f32 {
-        crate::render::mesh::ring_step(ring)
     }
 
     #[test]
