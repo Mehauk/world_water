@@ -119,6 +119,7 @@ pub struct SurfaceWaveGrid {
     pub obstacles: [Vec4; MAX_OBSTACLES],
     pub obstacle_count: u32,
     impulse_data: Vec<f32>,
+    impulse_dirty: bool,
     rng: u32,
     needs_clear: bool,
 }
@@ -147,6 +148,7 @@ impl Default for SurfaceWaveGrid {
             obstacles: [Vec4::ZERO; MAX_OBSTACLES],
             obstacle_count: 0,
             impulse_data: Vec::new(),
+            impulse_dirty: false,
             rng: 0x9E37_79B9,
             needs_clear: false,
         }
@@ -182,6 +184,7 @@ impl SurfaceWaveGrid {
         self.obstacles = [Vec4::ZERO; MAX_OBSTACLES];
         self.obstacle_count = 0;
         self.impulse_data = vec![0.0; size * size];
+        self.impulse_dirty = true;
         self.prev = images.add(scalar_wave_image(size));
         self.older = images.add(scalar_wave_image(size));
         self.next = images.add(scalar_wave_image(size));
@@ -211,7 +214,11 @@ impl SurfaceWaveGrid {
     }
 
     pub fn clear_impulse(&mut self) {
+        if !self.impulse_dirty {
+            return;
+        }
         self.impulse_data.iter_mut().for_each(|value| *value = 0.0);
+        self.impulse_dirty = false;
     }
 
     pub fn impulse(&self) -> &[f32] {
@@ -222,6 +229,7 @@ impl SurfaceWaveGrid {
         if self.size == 0 || amount == 0.0 || radius <= 0.0 {
             return;
         }
+        self.impulse_dirty = true;
         let texel = self.texel();
         let centre = (world / texel - Vec2::splat(0.5)).round().as_ivec2();
         let reach = (radius / texel).ceil() as i32;
@@ -427,8 +435,10 @@ fn stamp_surface_waves(
         let world = grid.random_in_window();
         grid.splat(world, RAIN_DROP_RADIUS, -RAIN_DROP_STRENGTH);
     }
-    if let Some(mut image) = images.get_mut(&grid.impulse) {
-        write_scalar_field(&mut image, &grid.impulse_data);
+    if grid.impulse_dirty {
+        if let Some(mut image) = images.get_mut(&grid.impulse) {
+            write_scalar_field(&mut image, &grid.impulse_data);
+        }
     }
 }
 

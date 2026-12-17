@@ -108,6 +108,7 @@ pub struct FoamTrailGrid {
     pub terrain: Handle<Image>,
     pub terrain_field: WorldField,
     source_data: Vec<f32>,
+    source_dirty: bool,
 }
 
 impl Default for FoamTrailGrid {
@@ -131,6 +132,7 @@ impl Default for FoamTrailGrid {
             terrain: default(),
             terrain_field: WorldField::default(),
             source_data: Vec::new(),
+            source_dirty: false,
         }
     }
 }
@@ -146,6 +148,7 @@ impl FoamTrailGrid {
         self.offset = IVec2::ZERO;
         self.texel = 0.0;
         self.source_data = vec![0.0; size * size];
+        self.source_dirty = true;
         self.field = images.add(foam_trail_image(size));
         self.generated = images.add(foam_trail_image(size));
         self.advected = images.add(foam_trail_image(size));
@@ -157,13 +160,18 @@ impl FoamTrailGrid {
     }
 
     pub fn clear_source(&mut self) {
+        if !self.source_dirty {
+            return;
+        }
         self.source_data.iter_mut().for_each(|value| *value = 0.0);
+        self.source_dirty = false;
     }
 
     pub fn splat(&mut self, world: Vec2, radius: f32, amount: f32) {
         if self.size == 0 || amount <= 0.0 || radius <= 0.0 || self.texel <= 0.0 {
             return;
         }
+        self.source_dirty = true;
         let centre = (world / self.texel - Vec2::splat(0.5)).round().as_ivec2();
         let reach = (radius / self.texel).ceil() as i32;
         let size = self.size as i32;
@@ -323,8 +331,10 @@ fn stamp_foam_trails(
             }
         }
     }
-    if let Some(mut image) = images.get_mut(&grid.source) {
-        write_scalar_field(&mut image, &grid.source_data);
+    if grid.source_dirty {
+        if let Some(mut image) = images.get_mut(&grid.source) {
+            write_scalar_field(&mut image, &grid.source_data);
+        }
     }
 }
 

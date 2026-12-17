@@ -319,7 +319,20 @@ impl SweField {
     }
 
     pub fn begin_frame(&mut self) {
+        if !self.rain_dirty {
+            return;
+        }
         self.rain_data.iter_mut().for_each(|value| *value = 0.0);
+        self.rain_dirty = true;
+    }
+
+    pub fn rain_everywhere(&mut self, depth: f32) {
+        if depth == 0.0 || !self.is_live() {
+            return;
+        }
+        for value in self.rain_data.iter_mut() {
+            *value += depth;
+        }
         self.rain_dirty = true;
     }
 
@@ -559,12 +572,7 @@ fn step_swe_inputs(
     let step = (dt / steps as f32).min(MAX_STEP);
     field.params.time_step = step;
     field.begin_frame();
-    let rain = forcing.raindrop_rate() * step;
-    if rain > 0.0 {
-        for value in field.rain_data.iter_mut() {
-            *value += rain;
-        }
-    }
+    field.rain_everywhere(forcing.raindrop_rate() * step);
     for spring in &springs {
         field.pour(spring.at, spring.radius, spring.depth_per_second * step);
     }
