@@ -38,8 +38,11 @@ fn fft_sample_vertex_layer(
     edge_len: f32,
 ) -> vec4<f32> {
     let uv = xz / tile_size;
-    let f = fft_frame(time, period, frames);
     let lod = fft_vertex_lod(tile_size, edge_len);
+    if (frames <= 1u) {
+        return textureSampleLevel(tex, fft_sampler, uv, 0, lod);
+    }
+    let f = fft_frame(time, period, frames);
     let a = textureSampleLevel(tex, fft_sampler, uv, i32(f.x), lod);
     let b = textureSampleLevel(tex, fft_sampler, uv, i32(f.y), lod);
     return mix(a, b, f.z);

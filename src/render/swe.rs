@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 
 use bevy::{
     asset::RenderAssetUsages,
-    core_pipeline::{Core3d, Core3dSystems, prepass::ViewPrepassTextures},
+    core_pipeline::{Core3d, Core3dSystems},
     prelude::*,
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems,
@@ -22,7 +22,7 @@ use bevy::{
         },
         renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
         texture::GpuImage,
-        view::{ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms},
+        view::{ViewDepthStencilTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms},
     },
     shader::Shader,
 };
@@ -55,6 +55,8 @@ pub const SWE_MAX_SUBSTEPS: u32 = 4;
 pub const SWE_ARG_SLOTS: u64 = 16;
 pub const SWE_ARG_DISPATCH: u64 = 8;
 pub const SWE_ARG_DRAW: u64 = 20;
+pub const SWE_ARG_LIVE_DISPATCH: u64 = 40;
+pub const SWE_ARG_KEPT_DISPATCH: u64 = 52;
 pub const SWE_SPRAY_CORNERS: u32 = 4;
 pub const SWE_SPRAY_INDICES: u32 = 6;
 
@@ -845,6 +847,8 @@ struct SwePipelines {
     resolve: CachedComputePipelineId,
     fold: CachedComputePipelineId,
     indirect: CachedComputePipelineId,
+    dispatch: CachedComputePipelineId,
+    compacted: CachedComputePipelineId,
     foam_generate: CachedComputePipelineId,
     foam_diffuse: CachedComputePipelineId,
     foam_advect: CachedComputePipelineId,
@@ -1329,6 +1333,20 @@ fn run_swe(
                 layout_particles(),
                 "swe_particles_indirect",
             ),
+            dispatch: queue_compute(
+                &pipeline_cache,
+                LABEL,
+                shaders.particles.clone(),
+                layout_particles(),
+                "swe_particles_dispatch",
+            ),
+            compacted: queue_compute(
+                &pipeline_cache,
+                LABEL,
+                shaders.particles.clone(),
+                layout_particles(),
+                "swe_particles_compacted",
+            ),
             foam_generate: queue_compute(
                 &pipeline_cache,
                 LABEL,
@@ -1367,6 +1385,8 @@ fn run_swe(
         Some(resolve),
         Some(fold),
         Some(indirect),
+        Some(dispatch_particles),
+        Some(compacted),
         Some(foam_generate),
         Some(foam_diffuse),
         Some(foam_advect),
@@ -1382,6 +1402,8 @@ fn run_swe(
         pipeline_cache.get_compute_pipeline(pipelines.resolve),
         pipeline_cache.get_compute_pipeline(pipelines.fold),
         pipeline_cache.get_compute_pipeline(pipelines.indirect),
+        pipeline_cache.get_compute_pipeline(pipelines.dispatch),
+        pipeline_cache.get_compute_pipeline(pipelines.compacted),
         pipeline_cache.get_compute_pipeline(pipelines.foam_generate),
         pipeline_cache.get_compute_pipeline(pipelines.foam_diffuse),
         pipeline_cache.get_compute_pipeline(pipelines.foam_advect),
@@ -1472,12 +1494,10 @@ fn run_swe(
         groups_for(data.resolution.y, SWE_WORKGROUP),
         1,
     ];
-    let particles = [
-        groups_for(data.max_particles as u32, SWE_PARTICLE_WORKGROUP),
-        1,
-        1,
-    ];
     let one = [1, 1, 1];
+    let Some(particle_args) = state.buffers.args.clone() else {
+        return;
+    };
 
     let mut frame = begin_encoder(&device, LABEL);
     for _ in 0..data.substeps {
@@ -1488,6 +1508,7 @@ fn run_swe(
         {
             let mut pass = begin_pass(&mut frame, LABEL);
             dispatch_into(&mut pass, create, create_group, grid);
+            dispatch_into(&mut pass, dispatch_particles, apply_group, one);
         }
         {
             let mut pass = begin_pass(&mut frame, LABEL);
@@ -1500,16 +1521,23 @@ fn run_swe(
         {
             let mut pass = begin_pass(&mut frame, LABEL);
             dispatch_into(&mut pass, advect, advect_group, grid);
-            dispatch_into(&mut pass, advance, apply_group, particles);
+            pass.set_pipeline(advance);
+            pass.set_bind_group(0, apply_group, &[]);
+            pass.dispatch_workgroups_indirect(&particle_args, SWE_ARG_LIVE_DISPATCH);
         }
         {
             let mut pass = begin_pass(&mut frame, LABEL);
             dispatch_into(&mut pass, apply, apply_group, grid);
-            dispatch_into(&mut pass, compact, apply_group, particles);
+            pass.set_pipeline(compact);
+            pass.set_bind_group(0, apply_group, &[]);
+            pass.dispatch_workgroups_indirect(&particle_args, SWE_ARG_LIVE_DISPATCH);
+            dispatch_into(&mut pass, compacted, apply_group, one);
         }
         {
             let mut pass = begin_pass(&mut frame, LABEL);
-            dispatch_into(&mut pass, resolve, apply_group, particles);
+            pass.set_pipeline(resolve);
+            pass.set_bind_group(0, apply_group, &[]);
+            pass.dispatch_workgroups_indirect(&particle_args, SWE_ARG_KEPT_DISPATCH);
             dispatch_into(&mut pass, fold, apply_group, one);
         }
         {
@@ -1556,7 +1584,7 @@ fn draw_swe_spray(
         &ViewUniformOffset,
         &Msaa,
         &SweSprayView,
-        Option<&ViewPrepassTextures>,
+        Option<&ViewDepthStencilTexture>,
     )>,
     data: Res<ExtractedSwe>,
     mut state: ResMut<SweGpuState>,
@@ -1578,8 +1606,8 @@ fn draw_swe_spray(
         return;
     };
     let (args, pos, vel) = (args.clone(), pos.clone(), vel.clone());
-    let (view_target, offset, msaa, _view, prepass) = view.into_inner();
-    let Some(depth) = prepass.and_then(|textures| textures.depth.as_ref()) else {
+    let (view_target, offset, msaa, _view, view_depth) = view.into_inner();
+    let Some(depth) = view_depth else {
         return;
     };
     state.spray.sync(&device, &queue, "swe_spray", &data.spray);
@@ -1613,7 +1641,7 @@ fn draw_swe_spray(
     }
     let target = view_target.main_texture_format();
     let samples = msaa.samples();
-    let depth_format = depth.texture.texture.format();
+    let depth_format = depth.texture().format();
     let id = match state.spray_pipelines.get(&(target, samples, depth_format)) {
         Some(id) => *id,
         None => {

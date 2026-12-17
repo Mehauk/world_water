@@ -21,6 +21,8 @@ const SWE_ARG_KEPT: u32 = 1u;
 const SWE_ARG_DISPATCH: u32 = 2u;
 const SWE_ARG_DRAW: u32 = 5u;
 const SWE_SPRAY_INDICES: u32 = 6u;
+const SWE_ARG_LIVE_DISPATCH: u32 = 10u;
+const SWE_ARG_KEPT_DISPATCH: u32 = 13u;
 
 @group(0) @binding(0)
 var<uniform> sim: SweParticleSim;
@@ -280,6 +282,22 @@ fn swe_particles_fold(@builtin(global_invocation_id) gid: vec3<u32>) {
     let kept = atomicLoad(&swe_args[SWE_ARG_KEPT]);
     atomicStore(&swe_args[SWE_ARG_ALIVE], kept);
     atomicStore(&swe_args[SWE_ARG_KEPT], 0u);
+}
+
+@compute @workgroup_size(1)
+fn swe_particles_dispatch(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let live = atomicLoad(&swe_args[SWE_ARG_ALIVE]);
+    atomicStore(&swe_args[SWE_ARG_LIVE_DISPATCH], (live + 63u) / 64u);
+    atomicStore(&swe_args[SWE_ARG_LIVE_DISPATCH + 1u], 1u);
+    atomicStore(&swe_args[SWE_ARG_LIVE_DISPATCH + 2u], 1u);
+}
+
+@compute @workgroup_size(1)
+fn swe_particles_compacted(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let kept = atomicLoad(&swe_args[SWE_ARG_KEPT]);
+    atomicStore(&swe_args[SWE_ARG_KEPT_DISPATCH], (kept + 63u) / 64u);
+    atomicStore(&swe_args[SWE_ARG_KEPT_DISPATCH + 1u], 1u);
+    atomicStore(&swe_args[SWE_ARG_KEPT_DISPATCH + 2u], 1u);
 }
 
 @compute @workgroup_size(1)
