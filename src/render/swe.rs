@@ -874,6 +874,7 @@ struct SweBuffers {
     pool_v: Option<Buffer>,
     pool_h: Option<Buffer>,
     args: Option<Buffer>,
+    dispatch_args: Option<Buffer>,
     pos: Option<Buffer>,
     vel: Option<Buffer>,
     pos_next: Option<Buffer>,
@@ -1022,8 +1023,14 @@ fn ensure_buffers(device: &RenderDevice, state: &mut SweGpuState, data: &Extract
             device,
             "swe_args",
             SWE_ARG_SLOTS * 4,
-            BufferUsages::INDIRECT | BufferUsages::COPY_SRC,
+            BufferUsages::COPY_SRC,
         )),
+        dispatch_args: Some(device.create_buffer(&BufferDescriptor {
+            label: Some("swe_dispatch_args"),
+            size: SWE_ARG_SLOTS * 4,
+            usage: BufferUsages::INDIRECT | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })),
         pos: Some(empty_buffer(
             device,
             "swe_pos",
@@ -1503,7 +1510,9 @@ fn run_swe(
         1,
     ];
     let one = [1, 1, 1];
-    let Some(particle_args) = state.buffers.args.clone() else {
+    let (Some(particle_args), Some(arg_slots)) =
+        (state.buffers.args.clone(), state.buffers.dispatch_args.clone())
+    else {
         return;
     };
 
@@ -1518,6 +1527,7 @@ fn run_swe(
             dispatch_into(&mut pass, create, create_group, grid);
             dispatch_into(&mut pass, dispatch_particles, apply_group, one);
         }
+        frame.copy_buffer_to_buffer(&particle_args, 0, &arg_slots, 0, SWE_ARG_SLOTS * 4);
         {
             let mut pass = begin_pass(&mut frame, LABEL);
             dispatch_into(&mut pass, flux_limit, grid_group, grid);
@@ -1531,21 +1541,22 @@ fn run_swe(
             dispatch_into(&mut pass, advect, advect_group, grid);
             pass.set_pipeline(advance);
             pass.set_bind_group(0, apply_group, &[]);
-            pass.dispatch_workgroups_indirect(&particle_args, SWE_ARG_LIVE_DISPATCH);
+            pass.dispatch_workgroups_indirect(&arg_slots, SWE_ARG_LIVE_DISPATCH);
         }
         {
             let mut pass = begin_pass(&mut frame, LABEL);
             dispatch_into(&mut pass, apply, apply_group, grid);
             pass.set_pipeline(compact);
             pass.set_bind_group(0, apply_group, &[]);
-            pass.dispatch_workgroups_indirect(&particle_args, SWE_ARG_LIVE_DISPATCH);
+            pass.dispatch_workgroups_indirect(&arg_slots, SWE_ARG_LIVE_DISPATCH);
             dispatch_into(&mut pass, compacted, apply_group, one);
         }
+        frame.copy_buffer_to_buffer(&particle_args, 0, &arg_slots, 0, SWE_ARG_SLOTS * 4);
         {
             let mut pass = begin_pass(&mut frame, LABEL);
             pass.set_pipeline(resolve);
             pass.set_bind_group(0, apply_group, &[]);
-            pass.dispatch_workgroups_indirect(&particle_args, SWE_ARG_KEPT_DISPATCH);
+            pass.dispatch_workgroups_indirect(&arg_slots, SWE_ARG_KEPT_DISPATCH);
             dispatch_into(&mut pass, fold, apply_group, one);
         }
         {
@@ -1553,6 +1564,7 @@ fn run_swe(
             dispatch_into(&mut pass, indirect, apply_group, one);
         }
     }
+    frame.copy_buffer_to_buffer(&particle_args, 0, &arg_slots, 0, SWE_ARG_SLOTS * 4);
     {
         let mut pass = begin_pass(&mut frame, LABEL);
         dispatch_into(&mut pass, foam_generate, foam_in, grid);
@@ -1607,7 +1619,7 @@ fn draw_swe_spray(
         return;
     }
     let (Some(args), Some(pos), Some(vel)) = (
-        state.buffers.args.as_ref(),
+        state.buffers.dispatch_args.as_ref(),
         state.buffers.pos.as_ref(),
         state.buffers.vel.as_ref(),
     ) else {
