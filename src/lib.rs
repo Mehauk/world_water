@@ -19,8 +19,6 @@ pub use simulation::wake;
 
 include!("generated_shaders.rs");
 
-pub use bodies::flow_edit::{FlowBrush, FlowEdit, FlowEditLayer, FlowGrid, FlowSpline};
-pub use bodies::lbm_bake::*;
 pub use bodies::vt::*;
 pub use bodies::vt_atlas::{VtAtlasConfig, VtFrameParams, WaterVtAtlas};
 pub use bodies::{
@@ -47,10 +45,6 @@ pub use render::surface_prepass::{WaterPrepassMirror, WaterPrepassView, WaterSur
 pub use render::surface_wave::{
     SurfaceWaveGrid, SurfaceWaveGpuPlugin, SurfaceWaveSimUniform, SurfaceWaveUniform, WaveObstacle,
 };
-pub use render::swe::{
-    SWE_SPRAY_SHADER, SweField, SweFieldUniform, SweFoamUniform, SweGpuPlugin, SweParticleUniform,
-    SweSimUniform, SweSprayUniform, SweSprayView, SweSpring,
-};
 pub use render::{
     COAST_BORE_SHARPNESS, COAST_BREAK_DEPTH, COAST_BACKWASH_DEPTH, COAST_BACKWASH_GAIN,
     COAST_BACKWASH_LAG, COAST_CREST_SKEW, COAST_GRAVITY, COAST_LAP_DEPTH, COAST_SHOAL_FLOOR,
@@ -65,17 +59,14 @@ pub use render::{
     flip_material_flag, nyquist_wave_damp, shore_vert_damp, water_blueprint,
     water_shader_defs,
 };
-pub use simulation::flood::{FLOOD_DRY_DEPTH, FloodField, FloodParams, SweFloodField};
 pub use simulation::foam::{
     ObstacleField, ObstacleVolume, WaterFoamBody, sync_body_foam, sync_obstacle_foam,
 };
-pub use simulation::height_capture::*;
 pub use simulation::obstacles::{
     OBSTACLE_BAND, OBSTACLE_GAP, OBSTACLE_MARGIN, OBSTACLE_TEXEL, OBSTACLE_TRI_MARGIN,
     ObstacleAtlas, ObstacleBody, build_obstacle_atlas,
 };
 pub use simulation::surface_waves::*;
-pub use simulation::swe::*;
 pub use simulation::wake_height::wake_height_at;
 pub use simulation::{
     FieldUpdate, ScalarFieldUpload, scalar_field_image, scalar_field_matches,
@@ -94,7 +85,6 @@ impl Plugin for WaterKitPlugin {
             .add_plugins(ocean::gpu_fft::GpuFftPlugin)
             .add_plugins(render::surface_wave::SurfaceWaveGpuPlugin)
             .add_plugins(render::foam_trail::FoamTrailGpuPlugin)
-            .add_plugins(render::swe::SweGpuPlugin)
             .add_systems(
                 Update,
                 (

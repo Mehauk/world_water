@@ -2,8 +2,7 @@ import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing};
 import package::shaders::water::coast::{coast_backwash_foam, coast_cliff_foam, coast_wave};
-import package::shaders::water::flood::{flood_depth_at, flood_fade};
-import package::shaders::water::swe_grid::swe_foam_at;
+import package::shaders::water::ocean_depth::{ocean_depth_at, ocean_fade};
 import package::shaders::water::terrain::terrain_height_at;
 
 struct TerrainWet {
@@ -30,7 +29,7 @@ const FOAM_MAX: f32 = 0.72;
 fn terrain_wetness(ground: f32, depth: f32, water_height: f32, wetness_height: f32) -> f32 {
     let level = max(water_height, wetness_height);
     let soaked = 1.0 - smoothstep(level, level + WET_FEATHER, ground);
-    return clamp(max(soaked, flood_fade(depth)), 0.0, 1.0);
+    return clamp(max(soaked, ocean_fade(depth)), 0.0, 1.0);
 }
 
 @fragment
@@ -40,12 +39,12 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let ground = terrain_height_at(pbr_input.world_position.xz);
     let wetness = terrain_wetness(
         ground,
-        flood_depth_at(pbr_input.world_position.xz),
+        ocean_depth_at(pbr_input.world_position.xz),
         wet.water_height,
         wet.wetness_height,
     );
     let sand = 1.0 - smoothstep(SAND_HEIGHT, SAND_HEIGHT + SAND_BAND, ground);
-    var aerated = swe_foam_at(pbr_input.world_position.xz);
+    var aerated: f32 = 0.0;
     if (wetness > 0.0) {
         let lap = coast_wave(
             pbr_input.world_position.xz,

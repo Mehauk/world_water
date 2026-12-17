@@ -67,18 +67,6 @@ impl QuadtreeUniform {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, ShaderType)]
-pub struct SweDomainUniform {
-    pub origin: Vec2,
-    pub texel_size: f32,
-    pub size: u32,
-    pub node_size: f32,
-    pub nodes_per_axis: u32,
-    pub pad0: u32,
-    pub pad1: u32,
-}
-
 pub fn quadtree_traverse(config: &QuadtreeConfig, camera: Vec2) -> QuadtreeOutput {
     let mut output = QuadtreeOutput::default();
     let roots_per_axis = (config.world_size / config.root_size).max(1.0) as i32;
@@ -227,16 +215,6 @@ mod tests {
         let uniform = QuadtreeUniform::new(&config(), Vec2::new(1.0, 2.0));
         assert_eq!(uniform.roots_per_axis, 4);
         assert_eq!(uniform.node_limit, 256);
-    }
-
-    #[test]
-    fn the_swe_domain_uniform_matches_the_shader_struct() {
-        assert_eq!(SweDomainUniform::min_size().get(), 32);
-        let source = include_str!("../../shaders/water/cdlod_quadtree.wesl");
-        for field in ["origin", "texel_size", "size", "node_size", "nodes_per_axis"] {
-            assert!(source.contains(&format!("{field}:")));
-        }
-        assert!(source.contains("fn qt_count_wet("));
     }
 
     #[test]

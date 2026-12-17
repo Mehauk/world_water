@@ -4,7 +4,7 @@ import package::shaders::water::coast::{
     coast, coast_no_wave, coast_surge, coast_swash, coast_vert_damp, coast_wave,
 };
 import package::shaders::water::fft::{fft_vertex_displacement, fft_vertex_normal};
-import package::shaders::water::flood::{flood_depth_at, flood_fade, flood_surface_y};
+import package::shaders::water::ocean_depth::{ocean_depth_at, ocean_fade, ocean_surface_y};
 import package::shaders::water::material_data::water_body_material;
 import package::shaders::water::terrain::{terrain_height_at, terrain_spill_at};
 import package::shaders::water::swell_types::{
@@ -24,7 +24,7 @@ struct WaterSurfaceShape {
 fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
     let swell_rest = rest;
     let ground_rest = terrain_height_at(swell_rest);
-    let flood_rest = flood_depth_at(swell_rest);
+    let ocean_rest = ocean_depth_at(swell_rest);
     let ocean_body = water.ocean_body > 0.5;
     let body_id = vt_bound_body_id(water.body_id, swell_rest);
     let ocean_waves = select(0.0, 1.0, body_id == 0u);
@@ -39,10 +39,10 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
     }
     var base_surface = surface_level;
     if (ocean_body && !open_coast) {
-        let flood_surface = flood_surface_y(ground_rest, flood_rest);
-        base_surface = select(flood_surface, min(flood_surface, surface_level), flood_rest <= 0.0);
+        let ocean_surface = ocean_surface_y(ground_rest, ocean_rest);
+        base_surface = select(ocean_surface, min(ocean_surface, surface_level), ocean_rest <= 0.0);
     }
-    let rest_depth = max(max(surface_level - ground_rest, 0.0), flood_rest);
+    let rest_depth = max(max(surface_level - ground_rest, 0.0), ocean_rest);
     var disp = vec3<f32>(0.0);
     var wave_normal = vec3<f32>(0.0, 1.0, 0.0);
     let edge_len = clipmap_edge_length(water.clipmap_base_step, swell_rest, view.world_position.xz);
@@ -66,12 +66,12 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
     disp = vec3<f32>(disp.x * horiz_damp, disp.y, disp.z * horiz_damp);
     let displaced = swell_rest + disp.xz;
     let ground_disp = terrain_height_at(displaced);
-    let flood_disp = flood_depth_at(displaced);
-    let disp_depth = max(max(surface_level - ground_disp, 0.0), flood_disp);
+    let ocean_disp = ocean_depth_at(displaced);
+    let disp_depth = max(max(surface_level - ground_disp, 0.0), ocean_disp);
     var lap = coast_no_wave();
     @if(WATER_COAST) {
         if (open_coast) {
-            lap = coast_wave(swell_rest, water.time, max(surface_level - ground_rest, flood_rest));
+            lap = coast_wave(swell_rest, water.time, max(surface_level - ground_rest, ocean_rest));
         }
     }
     var vert_damp: f32 = shore_vert_damp(min(rest_depth, disp_depth));
@@ -79,14 +79,14 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
         vert_damp = coast_surge(coast_vert_damp(min(rest_depth, disp_depth)), lap);
     }
     disp = vec3<f32>(disp.x, disp.y * vert_damp, disp.z);
-    var wet_depth = flood_rest;
+    var wet_depth = ocean_rest;
     @if(WATER_COAST) {
         wet_depth = max(wet_depth, surface_level - ground_rest);
     }
     if (!ocean_body) {
         wet_depth = max(wet_depth, surface_level - ground_rest);
     }
-    var wet: f32 = flood_fade(wet_depth);
+    var wet: f32 = ocean_fade(wet_depth);
     var surface_y = base_surface + disp.y;
     var lap_slope = vec2<f32>(0.0);
     @if(WATER_COAST) {
@@ -97,7 +97,7 @@ fn water_surface_shape(rest: vec2<f32>) -> WaterSurfaceShape {
     }
     @if(!WATER_COAST) {
         if (ocean_body) {
-            surface_y = max(surface_y, flood_surface_y(ground_disp, flood_disp));
+            surface_y = max(surface_y, ocean_surface_y(ground_disp, ocean_disp));
         }
     }
 

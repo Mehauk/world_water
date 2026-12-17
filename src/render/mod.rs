@@ -49,7 +49,6 @@ pub mod prepass;
 pub mod surface_prepass;
 pub mod surface_wave;
 pub mod splash;
-pub mod swe;
 
 pub const MAX_RIPPLES: usize = 32;
 pub const MAX_SWELLS: usize = 4;
@@ -727,9 +726,9 @@ pub struct WaterMaterialExt {
     #[texture(115, sample_type = "float", filterable = false)]
     pub terrain_height: Handle<Image>,
     #[uniform(117)]
-    pub flood_field: WorldField,
+    pub ocean_field: WorldField,
     #[texture(116, sample_type = "float", filterable = false)]
-    pub flood_depth: Handle<Image>,
+    pub ocean_depth: Handle<Image>,
     #[uniform(118)]
     pub dynamic_params: DynamicParamBuffer,
     #[uniform(119)]
@@ -744,12 +743,6 @@ pub struct WaterMaterialExt {
     pub foam_advected: Handle<Image>,
     #[uniform(124)]
     pub foam_advected_field: surface_wave::SurfaceWaveUniform,
-    #[texture(125, sample_type = "float", filterable = false)]
-    pub swe_depth: Handle<Image>,
-    #[texture(126, sample_type = "float", filterable = false)]
-    pub swe_foam: Handle<Image>,
-    #[uniform(127)]
-    pub swe_field: swe::SweFieldUniform,
     #[uniform(128)]
     pub vt_frame: VtFrameParams,
     #[texture(129, sample_type = "float", filterable = false)]
@@ -799,8 +792,8 @@ impl Default for WaterMaterialExt {
             cap_derivatives: default(),
             terrain_field: default(),
             terrain_height: default(),
-            flood_field: default(),
-            flood_depth: default(),
+            ocean_field: default(),
+            ocean_depth: default(),
             dynamic_params: default(),
             wakes: default(),
             coast_settings: default(),
@@ -808,9 +801,6 @@ impl Default for WaterMaterialExt {
             surface_wave_field: default(),
             foam_advected: default(),
             foam_advected_field: default(),
-            swe_depth: default(),
-            swe_foam: default(),
-            swe_field: default(),
             vt_frame: default(),
             vt_table: default(),
             vt_height_pool: default(),
@@ -851,17 +841,14 @@ impl WaterMaterialExt {
             cap_derivatives,
             terrain_field,
             terrain_height,
-            flood_field,
-            flood_depth,
+            ocean_field,
+            ocean_depth,
             wakes,
             coast_settings,
             surface_wave,
             surface_wave_field,
             foam_advected,
             foam_advected_field,
-            swe_depth,
-            swe_foam,
-            swe_field,
             foam,
             optics,
             ripples,
@@ -898,17 +885,14 @@ impl WaterMaterialExt {
         *cap_derivatives = sea.cap_derivatives.clone();
         *terrain_field = sea.terrain_field;
         *terrain_height = sea.terrain_height.clone();
-        *flood_field = sea.flood_field;
-        *flood_depth = sea.flood_depth.clone();
+        *ocean_field = sea.ocean_field;
+        *ocean_depth = sea.ocean_depth.clone();
         *wakes = sea.wakes;
         *coast_settings = sea.coast_settings;
         *surface_wave = sea.surface_wave.clone();
         *surface_wave_field = sea.surface_wave_field;
         *foam_advected = sea.foam_advected.clone();
         *foam_advected_field = sea.foam_advected_field;
-        *swe_depth = sea.swe_depth.clone();
-        *swe_foam = sea.swe_foam.clone();
-        *swe_field = sea.swe_field;
         *foam = sea.foam;
         *optics = sea.optics;
         *ripples = sea.ripples;
@@ -1210,7 +1194,7 @@ pub(crate) fn setup_water_surface(
             body_sdf: empty_sdf_image(&mut images),
             obstacle_sdf: empty_sdf_image(&mut images),
             terrain_height: placeholder_terrain_image(&mut images),
-            flood_depth: scalar_placeholder_image(&mut images, 1.0),
+            ocean_depth: scalar_placeholder_image(&mut images, 1.0),
             surface_wave: scalar_placeholder_image(&mut images, 0.0),
             foam_advected: scalar_placeholder_image(&mut images, 0.0),
             swell_displacement: placeholder.clone(),

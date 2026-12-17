@@ -35,30 +35,10 @@ var<storage, read_write> qt_counters: array<atomic<u32>>;
 @group(0) @binding(3)
 var<storage, read_write> qt_args: IndirectArgs;
 
-struct SweDomain {
-    origin: vec2<f32>,
-    texel_size: f32,
-    size: u32,
-    node_size: f32,
-    nodes_per_axis: u32,
-    pad0: u32,
-    pad1: u32,
-}
-
-@group(0) @binding(4)
-var swe_height: texture_2d<f32>;
-
-@group(0) @binding(5)
-var<storage, read_write> qt_wet_flags: array<u32>;
-
-@group(0) @binding(6)
-var<uniform> swe: SweDomain;
-
 var<workgroup> qt_nodes: array<vec4<u32>, 2u * QT_MAX_NODES>;
 var<workgroup> qt_frontier_count: atomic<u32>;
 var<workgroup> qt_want: array<u32, QT_MAX_NODES>;
 var<workgroup> qt_slot_base: array<i32, QT_MAX_NODES>;
-var<workgroup> qt_wet_count: atomic<u32>;
 
 fn qt_select_lod(dist: f32, base: f32, max_level: u32) -> u32 {
     let scaled = max(dist / base, 1.0);
@@ -172,40 +152,5 @@ fn cdlod_quadtree(@builtin(local_invocation_index) tid: u32) {
         qt_args.first_index = 0u;
         qt_args.first_instance = 0u;
         qt_args.vertex_offset = 0u;
-    }
-}
-
-@compute @workgroup_size(64)
-fn qt_count_wet(
-    @builtin(workgroup_id) wg: vec3<u32>,
-    @builtin(local_invocation_index) tid: u32,
-) {
-    if (tid == 0u) {
-        atomicStore(&qt_wet_count, 0u);
-    }
-    workgroupBarrier();
-    let lo = vec2<i32>(
-        i32(floor((f32(wg.x) * swe.node_size - swe.origin.x) / swe.texel_size)),
-        i32(floor((f32(wg.y) * swe.node_size - swe.origin.y) / swe.texel_size)),
-    );
-    let hi = vec2<i32>(
-        i32(ceil(((f32(wg.x) + 1.0) * swe.node_size - swe.origin.x) / swe.texel_size)),
-        i32(ceil(((f32(wg.y) + 1.0) * swe.node_size - swe.origin.y) / swe.texel_size)),
-    );
-    let span_x = max(hi.x - lo.x, 0);
-    let span_y = max(hi.y - lo.y, 0);
-    let total = u32(span_x * span_y);
-    for (var i: u32 = tid; i < total; i = i + 64u) {
-        let texel = vec2<i32>(lo.x + i32(i % u32(span_x)), lo.y + i32(i / u32(span_x)));
-        if (textureLoad(swe_height, texel, 0).r > 0.0) {
-            atomicAdd(&qt_wet_count, 1u);
-        }
-    }
-    workgroupBarrier();
-    if (tid == 0u) {
-        let index = wg.y * swe.nodes_per_axis + wg.x;
-        if (index < arrayLength(&qt_wet_flags)) {
-            qt_wet_flags[index] = select(0u, 1u, atomicLoad(&qt_wet_count) > 0u);
-        }
     }
 }

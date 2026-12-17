@@ -5,8 +5,6 @@ use bevy::{
 use crate::{WaterCaustics, WaterDye, WaterOptics};
 
 pub mod bake;
-pub mod flow_edit;
-pub mod lbm_bake;
 pub mod vt;
 pub mod vt_atlas;
 

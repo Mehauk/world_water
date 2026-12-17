@@ -16,7 +16,7 @@ import package::shaders::water::coast::{
 import package::shaders::water::detail::{detail, detail_field, detail_footprint};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
-import package::shaders::water::flood::{flood_depth_at, flood_fade};
+import package::shaders::water::ocean_depth::{ocean_depth_at, ocean_fade};
 import package::shaders::water::foam_grid::foam_advected_at;
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
@@ -26,7 +26,6 @@ import package::shaders::water::material_data::{WaterBodyMaterial, water_body_ma
 import package::shaders::water::optics::{finite_radiance, sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
-import package::shaders::water::swe_grid::swe_foam_at;
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
 import package::shaders::water::types::{WaterContext, water};
 import package::shaders::water::vt::{vt_bound_body_id, vt_bound_flow, vt_bound_height, vt_live};
@@ -57,7 +56,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     var ctx: WaterContext;
     ctx.p = pbr_input.world_position.xyz;
-    let flood = flood_depth_at(ctx.p.xz);
+    let ocean_depth = ocean_depth_at(ctx.p.xz);
     let ocean_body = water.ocean_body > 0.5;
     let body_id = vt_bound_body_id(water.body_id, ctx.p.xz);
     let body_material = water_body_material(body_id);
@@ -69,25 +68,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var open_coast: bool = false;
     @if(WATER_COAST) {
         open_coast = ocean_body && terrain_spill_at(ctx.p.xz) <= surface_level + coast.swash_reach;
-        if (ocean_body && !open_coast && flood <= 0.0) {
+        if (ocean_body && !open_coast && ocean_depth <= 0.0) {
             discard;
         }
     }
     @if(!WATER_COAST) {
-        if (ocean_body && flood <= 0.0) {
+        if (ocean_body && ocean_depth <= 0.0) {
             discard;
         }
     }
     ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);
 
     var geo_depth: f32 = water.optics.max_depth;
-    var edge_fade: f32 = flood_fade(flood);
+    var edge_fade: f32 = ocean_fade(ocean_depth);
     var coast_lap = coast_no_wave();
     var coast_feather: f32 = coast.feather_depth;
     var wake_damp: f32 = 1.0;
     @if(WATER_COAST) {
         let coast_ground = terrain_height_at(ctx.p.xz);
-        let coast_depth = max(max(surface_level - coast_ground, 0.0), flood);
+        let coast_depth = max(max(surface_level - coast_ground, 0.0), ocean_depth);
         geo_depth = max(ctx.p.y - coast_ground, 0.0);
         if (open_coast) {
             edge_fade = 1.0;
@@ -97,7 +96,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         wake_damp = min(coast_surge(coast_vert_damp(coast_depth), coast_lap), 1.0);
     }
     if (!ocean_body) {
-        edge_fade = flood_fade(max(flood, max(surface_level - terrain_height_at(ctx.p.xz), 0.0)));
+        edge_fade = ocean_fade(max(ocean_depth, max(surface_level - terrain_height_at(ctx.p.xz), 0.0)));
     }
     if (edge_fade <= WATER_EDGE_COVERAGE) {
         discard;
@@ -253,7 +252,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             ctx.edge = max(ctx.edge, ctx.fft_foam);
         }
         ctx.edge = max(ctx.edge, wake.w * ocean_waves);
-        ctx.edge = max(ctx.edge, swe_foam_at(ctx.p.xz));
         ctx.edge = max(ctx.edge, crest_foam(swell_tilt));
         @if(WATER_BODY_FOAM) {
             ctx.edge = max(ctx.edge, body_contact_mask(body_distance));
