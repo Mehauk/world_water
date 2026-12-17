@@ -1238,7 +1238,7 @@ pub(crate) fn setup_water_surface(
         cap_derivatives: placeholder,
         ..default()
     });
-    commands.insert_resource(spawn_fft_bake());
+    commands.insert_resource(spawn_fft_bake(!quality.fft_live));
     for ring in 0..CLIPMAP_RINGS {
         let base = (
             Name::new(format!("Sea Ring {ring}")),

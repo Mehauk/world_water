@@ -878,7 +878,7 @@ mod tests {
             choppiness: 1.0,
             amplitude: 1.0,
             seed: 7,
-        });
+        }, true);
         let shore = FlatShore::new(0.0, 0.0);
         let sea = SeaState {
             sea_level: 5.0,
@@ -923,7 +923,7 @@ mod tests {
             choppiness: 1.0,
             amplitude: 1.0,
             seed,
-        })
+        }, true)
         .swell_field
     }
 
@@ -963,7 +963,7 @@ mod tests {
         let mut config = FftBandConfig::SWELL;
         config.frames = 8;
         config.resolution = 64;
-        let band = bake_band(&config);
+        let band = bake_band(&config, true);
         let sea = SeaState {
             sea_level: 0.0,
             swell_strength: 1.0,

@@ -379,7 +379,7 @@ fn spectral_gain(resolution: usize, tile_size: f32) -> f32 {
     (resolution * resolution) as f32 * (TAU / tile_size)
 }
 
-pub fn bake_band(config: &FftBandConfig) -> FftBakedBand {
+pub fn bake_band(config: &FftBandConfig, textures: bool) -> FftBakedBand {
     let n = config.resolution as usize;
     let frames = config.frames as usize;
     let cells = n * n;
@@ -538,54 +538,61 @@ pub fn bake_band(config: &FftBandConfig) -> FftBakedBand {
             &mut scratch_re,
             &mut scratch_im,
         );
-        fft2(
-            &mut g2_re,
-            &mut g2_im,
-            n,
-            true,
-            &tw_re,
-            &tw_im,
-            &mut scratch_re,
-            &mut scratch_im,
-        );
-        fft2(
-            &mut g3_re,
-            &mut g3_im,
-            n,
-            true,
-            &tw_re,
-            &tw_im,
-            &mut scratch_re,
-            &mut scratch_im,
-        );
+        if textures {
+            fft2(
+                &mut g2_re,
+                &mut g2_im,
+                n,
+                true,
+                &tw_re,
+                &tw_im,
+                &mut scratch_re,
+                &mut scratch_im,
+            );
+            fft2(
+                &mut g3_re,
+                &mut g3_im,
+                n,
+                true,
+                &tw_re,
+                &tw_im,
+                &mut scratch_re,
+                &mut scratch_im,
+            );
+        }
 
-        let mut deriv_layer = vec![0.0f32; cells * 4];
+        let mut deriv_layer = if textures { vec![0.0f32; cells * 4] } else { Vec::new() };
         for iz in 0..n {
             for ix in 0..n {
                 let index = iz * n + ix;
-                let dy = g0_re[index];
-                let dx = g0_im[index];
-                let dz = g1_re[index];
-                let sx = g1_im[index];
-                let sz = g2_re[index];
-                let jxx = g2_im[index];
-                let jzz = g3_re[index];
-                let jxz = g3_im[index];
-                let jacobian = (1.0 + jxx) * (1.0 + jzz) - jxz * jxz;
-                push_f16_vec4(&mut displacement, [dx, dy, dz, jacobian]);
-                let base = index * 4;
-                deriv_layer[base] = sx;
-                deriv_layer[base + 1] = sz;
-                deriv_layer[base + 2] = (1.0 - jacobian).max(0.0);
-                deriv_layer[base + 3] = 0.0;
+                if textures {
+                    let dy = g0_re[index];
+                    let dx = g0_im[index];
+                    let dz = g1_re[index];
+                    let sx = g1_im[index];
+                    let sz = g2_re[index];
+                    let jxx = g2_im[index];
+                    let jzz = g3_re[index];
+                    let jxz = g3_im[index];
+                    let jacobian = (1.0 + jxx) * (1.0 + jzz) - jxz * jxz;
+                    push_f16_vec4(&mut displacement, [dx, dy, dz, jacobian]);
+                    let base = index * 4;
+                    deriv_layer[base] = sx;
+                    deriv_layer[base + 1] = sz;
+                    deriv_layer[base + 2] = (1.0 - jacobian).max(0.0);
+                    deriv_layer[base + 3] = 0.0;
+                }
                 if ix % cpu_step == 0 && iz % cpu_step == 0 {
                     let cx = ix / cpu_step;
                     let cz = iz / cpu_step;
-                    swell_data[(frame * cpu_res + cz) * cpu_res + cx] = [dx, dy, dz];
+                    swell_data[(frame * cpu_res + cz) * cpu_res + cx] =
+                        [g0_im[index], g0_re[index], g1_re[index]];
                 }
             }
         }
-        downsample_mips(&deriv_layer, n, n, &mut derivatives);
+        if textures {
+            downsample_mips(&deriv_layer, n, n, &mut derivatives);
+        }
     }
 
     let mip_levels = (n as f32).log2() as u32 + 1;
@@ -618,10 +625,10 @@ pub struct FftBakeReceiver {
     pub receiver: Mutex<Receiver<(FftBakedBand, FftBakedBand)>>,
 }
 
-pub fn bake_water_bands() -> (FftBakedBand, FftBakedBand) {
+pub fn bake_water_bands(textures: bool) -> (FftBakedBand, FftBakedBand) {
     std::thread::scope(|scope| {
-        let swell = scope.spawn(|| bake_band(&FftBandConfig::SWELL));
-        let chop = scope.spawn(|| bake_band(&FftBandConfig::CHOP));
+        let swell = scope.spawn(|| bake_band(&FftBandConfig::SWELL, textures));
+        let chop = scope.spawn(|| bake_band(&FftBandConfig::CHOP, textures));
         (
             swell.join().expect("the swell bake must not panic"),
             chop.join().expect("the chop bake must not panic"),
@@ -629,10 +636,10 @@ pub fn bake_water_bands() -> (FftBakedBand, FftBakedBand) {
     })
 }
 
-pub fn spawn_fft_bake() -> FftBakeReceiver {
+pub fn spawn_fft_bake(textures: bool) -> FftBakeReceiver {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(bake_water_bands());
+        let _ = sender.send(bake_water_bands(textures));
     });
     FftBakeReceiver {
         receiver: Mutex::new(receiver),
@@ -815,7 +822,7 @@ mod tests {
 
     #[test]
     fn baked_bands_stay_finite_and_real() {
-        let band = bake_band(&tiny_config());
+        let band = bake_band(&tiny_config(), true);
         assert!(
             band.hermitian_residual < 1.0e-3,
             "hermitian symmetry leaked residual {}",
@@ -840,7 +847,7 @@ mod tests {
 
     #[test]
     fn the_swell_field_loops_and_tiles_exactly() {
-        let band = bake_band(&tiny_config());
+        let band = bake_band(&tiny_config(), true);
         let field = &band.swell_field;
         for step in 0..6 {
             let x = step as f32 * 1.3 - 3.0;
@@ -855,7 +862,7 @@ mod tests {
 
     #[test]
     fn the_swell_height_stays_finite_across_the_loop() {
-        let band = bake_band(&tiny_config());
+        let band = bake_band(&tiny_config(), true);
         let field = &band.swell_field;
         for step in 0..16 {
             let time = step as f32 * band.loop_period / 16.0;
@@ -866,7 +873,7 @@ mod tests {
 
     #[test]
     fn the_swell_gain_scales_the_drift_with_the_height() {
-        let band = bake_band(&tiny_config());
+        let band = bake_band(&tiny_config(), true);
         let field = &band.swell_field;
         let time = band.loop_period / 3.0;
         for step in 0..8 {
@@ -891,7 +898,7 @@ mod tests {
     }
 
     fn band_stats(config: &FftBandConfig) -> (f32, f32, f32, f32) {
-        let band = bake_band(config);
+        let band = bake_band(config, true);
         let mut min_j = f32::MAX;
         let mut max_j = f32::MIN;
         let mut max_slope = 0.0f32;
@@ -962,7 +969,7 @@ mod tests {
 
     #[test]
     fn mip_data_covers_every_level() {
-        let band = bake_band(&tiny_config());
+        let band = bake_band(&tiny_config(), true);
         let texel_bytes = 8usize;
         let mut expected = 0usize;
         let mut w = band.resolution as usize;

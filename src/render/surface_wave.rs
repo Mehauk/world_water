@@ -225,6 +225,10 @@ impl SurfaceWaveGrid {
         &self.impulse_data
     }
 
+    pub fn impulse_is_live(&self) -> bool {
+        self.impulse_dirty
+    }
+
     pub fn splat(&mut self, world: Vec2, radius: f32, amount: f32) {
         if self.size == 0 || amount == 0.0 || radius <= 0.0 {
             return;
