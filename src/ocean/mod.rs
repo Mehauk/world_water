@@ -4,7 +4,8 @@ use bevy::prelude::*;
 
 use crate::SeaBed;
 use crate::ocean::fft::{
-    FftBakeReceiver, FftSwellField, FftWaterTextures, fft_derivatives_image, fft_displacement_image,
+    FftBandConfig, FftBakeReceiver, FftSwellField, FftWaterTextures, fft_derivatives_image,
+    fft_displacement_image,
 };
 use crate::render::{
     COAST_SLOPE_CEILING, COAST_SLOPE_FLOOR, COAST_WOBBLE, SwellSet, SwellWave, WaterCaustics,
@@ -26,6 +27,31 @@ pub use lean::*;
 #[derive(Resource, Default)]
 pub struct SeaViewer {
     pub position: Vec3,
+}
+
+#[derive(Resource, Clone, Debug)]
+pub struct OceanConfig {
+    pub enabled: bool,
+    pub fft_swell: FftBandConfig,
+    pub fft_chop: FftBandConfig,
+    pub swells: SwellSet,
+}
+
+impl Default for OceanConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            fft_swell: FftBandConfig::SWELL,
+            fft_chop: FftBandConfig::CHOP,
+            swells: SwellSet::default(),
+        }
+    }
+}
+
+pub(crate) fn apply_ocean_swells(mut sea: ResMut<SeaState>, config: Res<OceanConfig>) {
+    if config.swells.count > 0 {
+        sea.swells = config.swells;
+    }
 }
 
 #[derive(Resource)]
@@ -575,6 +601,36 @@ mod tests {
     use crate::ocean::fft::{FftBandConfig, bake_band};
     use crate::render::mesh::{Sea, SeaRing, sync_water_clipmap};
     use bevy::time::TimeUpdateStrategy;
+
+    #[test]
+    fn the_ocean_config_seeds_the_sea_swells() {
+        let mut swells = SwellSet::default();
+        swells.count = 2;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SeaState>()
+            .insert_resource(OceanConfig {
+                swells,
+                ..default()
+            })
+            .add_systems(Startup, apply_ocean_swells);
+        app.update();
+        assert_eq!(app.world().resource::<SeaState>().swells.count, 2);
+    }
+
+    #[test]
+    fn the_default_ocean_config_leaves_the_sea_swells_alone() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SeaState>()
+            .init_resource::<OceanConfig>()
+            .add_systems(Startup, apply_ocean_swells);
+        app.update();
+        assert_eq!(
+            app.world().resource::<SeaState>().swells,
+            SeaState::default().swells
+        );
+    }
 
     struct FlatShore {
         ground: f32,

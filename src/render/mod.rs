@@ -25,7 +25,8 @@ use bevy_shader_kit::{
     PostProcessEffect, ShaderBlueprint, ShaderHook, ShaderSlot, source_blueprint_in,
 };
 
-use crate::ocean::SeaState;
+use crate::bodies::WaterBodyMaterial;
+use crate::ocean::{OceanConfig, SeaState};
 use crate::ocean::quality::WaterQualityConfig;
 use crate::ocean::fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FFT_FRAMES, FftWaterTextures,
@@ -744,6 +745,47 @@ impl WaterSurface {
     }
 }
 
+pub fn apply_body_material(material: &mut WaterMaterial, body: &WaterBodyMaterial, flow: Vec2) {
+    let extension = &mut material.extension;
+    extension.dye_settings = body.dye;
+    extension.caustics_settings = body.caustics;
+    extension.params.optics = body.optics;
+    extension.params.reflection_sphere = body.reflection_sphere;
+    extension.params.reflection_sphere_on = if body.reflection_sphere.w > 0.0 {
+        1.0
+    } else {
+        0.0
+    };
+    extension.params.wave_energy *= body.waves.fft;
+    extension.fft_params.swell_strength *= body.waves.fft;
+    extension.fft_params.chop_strength *= body.waves.fft;
+    for wave in extension
+        .swells
+        .waves
+        .iter_mut()
+        .take(extension.swells.count as usize)
+    {
+        wave.amplitude *= body.waves.gerstner;
+        wave.steepness *= body.waves.gerstner;
+    }
+    extension.detail_settings.normal_gain = body.waves.fbm_amplitude;
+    extension.detail_settings.detail_scale = body.waves.fbm_frequency;
+    extension.detail_settings.flow_speed = body.waves.fbm_speed;
+    let overrides = body.overrides;
+    let base = &mut material.base;
+    if overrides.transparency < 1.0 {
+        base.alpha_mode = AlphaMode::Blend;
+        base.specular_transmission = 0.0;
+    }
+    base.base_color.set_alpha(overrides.transparency);
+    base.reflectance = (base.reflectance * overrides.reflection).min(overrides.fresnel_limit);
+    base.perceptual_roughness =
+        (base.perceptual_roughness * overrides.roughness_scale).clamp(0.0, 1.0);
+    if flow.length_squared() > 0.0 {
+        extension.detail_settings.drift = flow;
+    }
+}
+
 const EMPTY_SDF: f32 = 1.0e6;
 const WHITECAP_BASE: f32 = 0.2;
 const WHITECAP_ENERGY: f32 = 0.6;
@@ -938,6 +980,7 @@ pub(crate) fn setup_water_surface(
     mut water_materials: ResMut<Assets<WaterMaterial>>,
     sea_state: Res<SeaState>,
     quality: Res<WaterQualityConfig>,
+    ocean: Res<OceanConfig>,
 ) {
     let placeholder = images.add(fft_placeholder_image());
     let template = WaterMaterial {
@@ -999,7 +1042,10 @@ pub(crate) fn setup_water_surface(
         chop_displacement: placeholder.clone(),
         chop_derivatives: placeholder,
     });
-    commands.insert_resource(spawn_fft_bake());
+    commands.insert_resource(spawn_fft_bake(&ocean.fft_swell, &ocean.fft_chop));
+    if !ocean.enabled {
+        return;
+    }
     for ring in 0..CLIPMAP_RINGS {
         let base = (
             Name::new(format!("Sea Ring {ring}")),
@@ -2019,6 +2065,7 @@ mod tests {
             .init_resource::<Assets<Image>>()
             .init_resource::<Assets<WaterMaterial>>()
             .init_resource::<WaterQualityConfig>()
+            .init_resource::<OceanConfig>()
             .add_systems(Startup, setup_water_surface);
         app.update();
 
@@ -2049,6 +2096,34 @@ mod tests {
             nyquist_wave_damp(40.0, ring_step(CLIPMAP_RINGS - 1)) < 1.0e-3,
             "a swell a coarse ring cannot resolve has to be filtered out"
         );
+    }
+
+    #[test]
+    fn a_disabled_ocean_keeps_the_surface_but_drops_the_rings() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SeaState::default())
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<WaterMaterial>>()
+            .init_resource::<WaterQualityConfig>()
+            .insert_resource(OceanConfig {
+                enabled: false,
+                ..default()
+            })
+            .add_systems(Startup, setup_water_surface);
+        app.update();
+
+        assert!(
+            app.world().get_resource::<WaterSurface>().is_some(),
+            "lakes and rivers still need the surface material to seed from"
+        );
+        let rings = app
+            .world()
+            .iter_entities()
+            .filter(|entity| entity.contains::<SeaRing>())
+            .count();
+        assert_eq!(rings, 0, "a disabled ocean spawns no clipmap rings");
     }
 
     #[test]

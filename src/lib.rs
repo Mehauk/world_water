@@ -7,7 +7,6 @@ use bevy::{
 use bevy_shader_kit::{PostProcessPlugin, sync_dynamic_params_for};
 
 pub mod bodies;
-pub mod boat;
 pub mod buoyancy;
 pub mod ocean;
 pub mod query;
@@ -30,7 +29,7 @@ pub use ocean::hex_tiling::*;
 pub use ocean::lean::*;
 pub use ocean::quality::{PassBudget, WaterQuality, WaterQualityConfig, vram_bytes};
 pub use ocean::{
-    DyeBand, SeaState, SeaViewer, coast_phase_at, coast_swash_at, sea_surface_offset,
+    DyeBand, OceanConfig, SeaState, SeaViewer, coast_phase_at, coast_swash_at, sea_surface_offset,
     terrain_gradient, weather_gains, weather_strengths,
 };
 pub use query::{
@@ -46,9 +45,9 @@ pub use render::{
     MAX_WAKE_SURGES, MENISCUS_BAND_SCALE, MIN_MENISCUS_BAND, RippleSet, RippleWave, SHOAL_DEPTH, SwellSet,
     SwellWave, UnderwaterPostProcess, WakeHead, WakeNode, WakeSet, WakeSurge, WaterCaustics,
     WaterCoast, WaterDetail, WaterDye, WaterMaterial, WaterMaterialExt, WaterMaterialKey,
-    WaterOptics, WaterParams, WaterSurface, WorldField, apply_water_specialization,
-    flip_material_flag, nyquist_wave_damp, shore_vert_damp, water_blueprint,
-    water_shader_defs,
+    WaterOptics, WaterParams, WaterSurface, WorldField, apply_body_material,
+    apply_water_specialization, flip_material_flag, nyquist_wave_damp, shore_vert_damp,
+    water_blueprint, water_shader_defs,
 };
 pub use simulation::foam::{WaterFoamBody, sync_body_foam};
 pub use simulation::surface_waves::*;
@@ -94,7 +93,11 @@ impl Plugin for WaterPlugin {
             .init_resource::<SeaViewer>()
             .init_resource::<SurfaceForcing>()
             .init_resource::<WaterQualityConfig>()
-            .add_systems(Startup, render::setup_water_surface)
+            .init_resource::<OceanConfig>()
+            .add_systems(
+                Startup,
+                (ocean::apply_ocean_swells, render::setup_water_surface).chain(),
+            )
             .add_systems(
                 Update,
                 (

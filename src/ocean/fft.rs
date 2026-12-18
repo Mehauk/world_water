@@ -618,10 +618,13 @@ pub struct FftBakeReceiver {
     pub receiver: Mutex<Receiver<(FftBakedBand, FftBakedBand)>>,
 }
 
-pub fn bake_water_bands() -> (FftBakedBand, FftBakedBand) {
+pub fn bake_water_bands(
+    swell: &FftBandConfig,
+    chop: &FftBandConfig,
+) -> (FftBakedBand, FftBakedBand) {
     std::thread::scope(|scope| {
-        let swell = scope.spawn(|| bake_band(&FftBandConfig::SWELL));
-        let chop = scope.spawn(|| bake_band(&FftBandConfig::CHOP));
+        let swell = scope.spawn(|| bake_band(swell));
+        let chop = scope.spawn(|| bake_band(chop));
         (
             swell.join().expect("the swell bake must not panic"),
             chop.join().expect("the chop bake must not panic"),
@@ -629,10 +632,11 @@ pub fn bake_water_bands() -> (FftBakedBand, FftBakedBand) {
     })
 }
 
-pub fn spawn_fft_bake() -> FftBakeReceiver {
+pub fn spawn_fft_bake(swell: &FftBandConfig, chop: &FftBandConfig) -> FftBakeReceiver {
+    let (swell_config, chop_config) = (*swell, *chop);
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(bake_water_bands());
+        let _ = sender.send(bake_water_bands(&swell_config, &chop_config));
     });
     FftBakeReceiver {
         receiver: Mutex::new(receiver),

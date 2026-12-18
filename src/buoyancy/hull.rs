@@ -2,13 +2,30 @@ use bevy::prelude::*;
 
 use super::{BuoyancyWaterSamples, Buoyant};
 
-const FLOAT_STIFFNESS: f32 = 14.0;
-const FLOAT_DAMPING: f32 = 4.0;
-const PITCH_STIFFNESS: f32 = 8.0;
-const PITCH_DAMPING: f32 = 2.0;
-const ROLL_STIFFNESS: f32 = 9.0;
-const ROLL_DAMPING: f32 = 1.5;
-const SLOPE_CLAMP: f32 = 0.35;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HullSpringConfig {
+    pub float_stiffness: f32,
+    pub float_damping: f32,
+    pub pitch_stiffness: f32,
+    pub pitch_damping: f32,
+    pub roll_stiffness: f32,
+    pub roll_damping: f32,
+    pub slope_clamp: f32,
+}
+
+impl Default for HullSpringConfig {
+    fn default() -> Self {
+        Self {
+            float_stiffness: 14.0,
+            float_damping: 4.0,
+            pitch_stiffness: 8.0,
+            pitch_damping: 2.0,
+            roll_stiffness: 9.0,
+            roll_damping: 1.5,
+            slope_clamp: 0.35,
+        }
+    }
+}
 
 #[derive(Component)]
 pub struct HullRide {
@@ -21,6 +38,7 @@ pub struct HullRide {
     pub dry_level: f32,
     pub helm_trim: f32,
     pub helm_heel: f32,
+    pub spring: HullSpringConfig,
 }
 
 impl Default for HullRide {
@@ -35,6 +53,7 @@ impl Default for HullRide {
             dry_level: 0.0,
             helm_trim: 0.0,
             helm_heel: 0.0,
+            spring: HullSpringConfig::default(),
         }
     }
 }
@@ -55,11 +74,11 @@ fn spring(
     (value + velocity * dt, velocity)
 }
 
-fn slope(rise: f32, run: f32) -> f32 {
+fn slope(rise: f32, run: f32, clamp: f32) -> f32 {
     if run <= 0.0 {
         return 0.0;
     }
-    (rise / run).clamp(-SLOPE_CLAMP, SLOPE_CLAMP)
+    (rise / run).clamp(-clamp, clamp)
 }
 
 fn surface_of(samples: &BuoyancyWaterSamples, index: usize, dry_level: f32) -> f32 {
@@ -99,12 +118,17 @@ fn extreme_surfaces(
     (low.1, high.1, high.0 - low.0)
 }
 
-fn hull_tilt(buoyant: &Buoyant, samples: &BuoyancyWaterSamples, dry_level: f32) -> (f32, f32) {
+fn hull_tilt(
+    buoyant: &Buoyant,
+    samples: &BuoyancyWaterSamples,
+    dry_level: f32,
+    clamp: f32,
+) -> (f32, f32) {
     let (stern, bow, fore_aft) = extreme_surfaces(buoyant, samples, dry_level, 2);
     let (port, starboard, athwart) = extreme_surfaces(buoyant, samples, dry_level, 0);
     (
-        slope(stern - bow, fore_aft),
-        slope(starboard - port, athwart),
+        slope(stern - bow, fore_aft, clamp),
+        slope(starboard - port, athwart, clamp),
     )
 }
 
@@ -122,30 +146,32 @@ pub fn settle_hulls(
         if !buoyant.enabled || dt <= 0.0 {
             continue;
         }
+        let spring_config = ride.spring;
         let (height, rise) = spring(
             ride.height,
             ride.rise,
             float_height(buoyant, samples, ride.dry_level),
             dt,
-            FLOAT_STIFFNESS,
-            FLOAT_DAMPING,
+            spring_config.float_stiffness,
+            spring_config.float_damping,
         );
-        let (wanted_pitch, wanted_roll) = hull_tilt(buoyant, samples, ride.dry_level);
+        let (wanted_pitch, wanted_roll) =
+            hull_tilt(buoyant, samples, ride.dry_level, spring_config.slope_clamp);
         let (pitch, pitch_rate) = spring(
             ride.pitch,
             ride.pitch_rate,
             wanted_pitch + ride.helm_trim,
             dt,
-            PITCH_STIFFNESS,
-            PITCH_DAMPING,
+            spring_config.pitch_stiffness,
+            spring_config.pitch_damping,
         );
         let (roll, roll_rate) = spring(
             ride.roll,
             ride.roll_rate,
             wanted_roll + ride.helm_heel,
             dt,
-            ROLL_STIFFNESS,
-            ROLL_DAMPING,
+            spring_config.roll_stiffness,
+            spring_config.roll_damping,
         );
         ride.height = height;
         ride.rise = rise;
@@ -195,13 +221,14 @@ mod tests {
 
     #[test]
     fn a_boat_settles_onto_the_water_it_rides() {
+        let config = HullSpringConfig::default();
         let (ride, velocity) = spring(
             f32::NEG_INFINITY,
             0.0,
             0.4,
             0.016,
-            FLOAT_STIFFNESS,
-            FLOAT_DAMPING,
+            config.float_stiffness,
+            config.float_damping,
         );
         assert_eq!(
             (ride, velocity),
@@ -217,8 +244,8 @@ mod tests {
                 velocity,
                 0.4,
                 1.0 / 60.0,
-                FLOAT_STIFFNESS,
-                FLOAT_DAMPING,
+                config.float_stiffness,
+                config.float_damping,
             );
         }
         assert!(
@@ -230,6 +257,7 @@ mod tests {
 
     #[test]
     fn a_swell_lays_the_hull_over_and_lets_it_up_again() {
+        let config = HullSpringConfig::default();
         let mut roll = 0.0;
         let mut velocity = 0.0;
         let mut peak: f32 = 0.0;
@@ -239,8 +267,8 @@ mod tests {
                 velocity,
                 0.2,
                 1.0 / 60.0,
-                ROLL_STIFFNESS,
-                ROLL_DAMPING,
+                config.roll_stiffness,
+                config.roll_damping,
             );
             peak = peak.max(roll);
         }
@@ -254,7 +282,15 @@ mod tests {
 
     #[test]
     fn a_hull_does_not_snap_to_the_first_wave() {
-        let (roll, _) = spring(0.0, 0.0, 0.3, 1.0 / 60.0, ROLL_STIFFNESS, ROLL_DAMPING);
+        let config = HullSpringConfig::default();
+        let (roll, _) = spring(
+            0.0,
+            0.0,
+            0.3,
+            1.0 / 60.0,
+            config.roll_stiffness,
+            config.roll_damping,
+        );
         assert!(
             roll < 0.03,
             "one frame of swell barely moves the hull, got {roll}"
@@ -277,15 +313,23 @@ mod tests {
 
     #[test]
     fn a_dry_waterline_never_poisons_the_hull() {
-        let (roll, velocity) = spring(0.0, 0.0, f32::NAN, 1.0 / 60.0, ROLL_STIFFNESS, ROLL_DAMPING);
+        let config = HullSpringConfig::default();
+        let (roll, velocity) = spring(
+            0.0,
+            0.0,
+            f32::NAN,
+            1.0 / 60.0,
+            config.roll_stiffness,
+            config.roll_damping,
+        );
         assert!(roll.is_nan(), "there is nothing to lean on yet");
         let (roll, _) = spring(
             roll,
             velocity,
             0.1,
             1.0 / 60.0,
-            ROLL_STIFFNESS,
-            ROLL_DAMPING,
+            config.roll_stiffness,
+            config.roll_damping,
         );
         assert!(
             (roll - 0.1).abs() < 1e-5,
@@ -295,20 +339,22 @@ mod tests {
 
     #[test]
     fn a_rising_bow_lifts_the_nose() {
+        let clamp = HullSpringConfig::default().slope_clamp;
         let (buoyant, samples) = hull_handed(0.5, -0.5, 0.0, 0.0);
-        let (pitch, _) = hull_tilt(&buoyant, &samples, 0.0);
+        let (pitch, _) = hull_tilt(&buoyant, &samples, 0.0, clamp);
         assert!(pitch < 0.0, "water under the bow raises it");
 
         let (buoyant, samples) = hull_handed(0.0, 0.0, 0.4, 0.0);
-        let (_, roll) = hull_tilt(&buoyant, &samples, 0.0);
+        let (_, roll) = hull_tilt(&buoyant, &samples, 0.0, clamp);
         assert!(roll > 0.0, "water under starboard lifts starboard");
     }
 
     #[test]
     fn absurd_slopes_are_clamped() {
+        let clamp = HullSpringConfig::default().slope_clamp;
         let (buoyant, samples) = hull_handed(1000.0, -1000.0, 0.0, 0.0);
-        let (pitch, _) = hull_tilt(&buoyant, &samples, 0.0);
-        assert!(pitch.abs() <= SLOPE_CLAMP);
+        let (pitch, _) = hull_tilt(&buoyant, &samples, 0.0, clamp);
+        assert!(pitch.abs() <= clamp);
     }
 
     #[test]
@@ -318,7 +364,8 @@ mod tests {
             sample.surface_height = Some(0.3);
         }
         assert!((float_height(&buoyant, &samples, 0.0) - 0.3).abs() < 1e-6);
-        let (pitch, roll) = hull_tilt(&buoyant, &samples, 0.0);
+        let clamp = HullSpringConfig::default().slope_clamp;
+        let (pitch, roll) = hull_tilt(&buoyant, &samples, 0.0, clamp);
         assert_eq!((pitch, roll), (0.0, 0.0));
     }
 

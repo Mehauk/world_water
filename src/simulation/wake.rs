@@ -2,7 +2,6 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
-use crate::boat::{Boat, BoatFleet, BoatSystems, HULL_BEAM, HULL_LENGTH};
 use crate::render::{
     KELVIN_SLOPE, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD, MAX_WAKE_SURGES, MAX_WAKES, WakeHead,
     WakeNode, WakeSet, WakeSurge, WaterMaterial, WaterSurface,
@@ -10,7 +9,6 @@ use crate::render::{
 
 pub const WAKE_MARGIN: f32 = 8.0;
 
-const HULL_FULL_SPEED: f32 = 6.0;
 const SURGE_DROP_FRACTION: f32 = 0.4;
 const SURGE_MIN_DROP: f32 = 0.3;
 const SURGE_MIN_LAUNCH: f32 = 0.5;
@@ -221,13 +219,6 @@ impl Plugin for WakeCorePlugin {
                     pack_wakes.in_set(WakeSystems::Pack),
                 ),
             )
-            .add_observer(rig_hull)
-            .add_systems(
-                Update,
-                steer_hulls
-                    .after(BoatSystems::Sail)
-                    .before(WakeSystems::Trail),
-            )
             .add_systems(Update, publish_wakes.after(WakeSystems::Pack));
     }
 }
@@ -308,34 +299,6 @@ fn pack_wakes(
 
     field.set = set;
     field.movers = movers_packed;
-}
-
-fn rig_hull(trigger: On<Add<Boat>>, mut commands: Commands) {
-    commands.entity(trigger.entity).insert((
-        WakeStraddle,
-        WakeRig::hull(HULL_BEAM, HULL_LENGTH, HULL_FULL_SPEED),
-        WakeMotion::default(),
-        WakeTrail::default(),
-    ));
-}
-
-fn steer_hulls(
-    fleet: Option<Res<BoatFleet>>,
-    mut hulls: Query<(&Boat, &mut WakeMotion, &mut WakeTrail), With<Boat>>,
-) {
-    let Some(fleet) = fleet else {
-        return;
-    };
-    for (boat, mut motion, mut trail) in &mut hulls {
-        if !fleet.enabled {
-            trail.clear();
-            continue;
-        }
-        let (side_x, side_z) = boat.heading.sin_cos();
-        motion.position = boat.position;
-        motion.heading = Vec2::new(side_x, side_z);
-        motion.speed = fleet.speed;
-    }
 }
 
 pub fn publish_wakes(
@@ -452,74 +415,60 @@ mod tests {
     }
 
     #[test]
-    fn a_new_ship_is_rigged_for_a_wake() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins).add_observer(rig_hull);
-        let ship = app.world_mut().spawn(Boat::default()).id();
-        app.update();
+    fn a_mover_with_a_rig_lays_a_trail() {
+        let mut app = app_with(rig());
+        for step in 1..=6 {
+            sail(&mut app, step as f32 * 4.0, 0.0);
+        }
 
-        assert!(app.world().get::<WakeRig>(ship).is_some());
-        assert!(app.world().get::<WakeTrail>(ship).is_some());
+        assert_eq!(movers_of(&app), 1);
+        assert!(set_of(&app).heads[0].count > 1);
     }
 
     #[test]
-    fn the_ship_tells_the_trail_which_way_the_bow_points() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .insert_resource(BoatFleet {
-                enabled: true,
-                speed: 6.0,
-            })
-            .add_observer(rig_hull)
-            .add_systems(Update, steer_hulls);
-        app.world_mut().spawn(Boat {
-            position: Vec2::ZERO,
-            heading: 0.0,
-            ..default()
-        });
+    fn the_trail_follows_the_motion_heading() {
+        let mut app = app_with(rig());
         app.update();
 
-        let motion = *app
-            .world_mut()
-            .query::<&WakeMotion>()
-            .iter(app.world())
-            .next()
-            .unwrap();
-        assert_eq!(motion.heading, Vec2::Y, "heading zero is due north");
-        assert_eq!(motion.speed, 6.0);
+        let nodes = trail_of(&mut app);
+        assert_eq!(
+            nodes[0].tangent,
+            Vec2::Y,
+            "the trail runs the way the mover faces"
+        );
+        assert_eq!(nodes[0].speed, 6.0, "and carries the mover's speed");
     }
 
     #[test]
-    fn a_moored_ship_drops_its_wake() {
+    fn a_mover_that_leaves_drops_its_wake() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<WakeField>()
-            .insert_resource(BoatFleet {
-                enabled: true,
-                speed: 6.0,
-            })
-            .add_observer(rig_hull)
-            .add_systems(Update, (steer_hulls, advance_trails, pack_wakes).chain());
-        app.world_mut().spawn(Boat {
-            position: Vec2::ZERO,
-            heading: 0.0,
-            ..default()
-        });
+            .add_systems(Update, (advance_trails, pack_wakes).chain());
+        let mover = app
+            .world_mut()
+            .spawn((
+                rig(),
+                WakeMotion {
+                    heading: Vec2::Y,
+                    speed: 6.0,
+                    ..default()
+                },
+                WakeTrail::default(),
+            ))
+            .id();
         for step in 1..=6 {
-            for mut boat in app
-                .world_mut()
-                .query::<&mut Boat>()
-                .iter_mut(app.world_mut())
-            {
-                boat.position = Vec2::new(step as f32 * 4.0, 0.0);
-            }
-            app.update();
+            sail(&mut app, step as f32 * 4.0, 0.0);
         }
-        assert!(app.world().resource::<WakeField>().movers == 1);
+        assert_eq!(movers_of(&app), 1);
 
-        app.world_mut().resource_mut::<BoatFleet>().enabled = false;
+        app.world_mut().despawn(mover);
         app.update();
-        assert_eq!(app.world().resource::<WakeField>().movers, 0);
+        assert_eq!(
+            movers_of(&app),
+            0,
+            "a mover that leaves the water leaves no wake behind"
+        );
     }
 
     #[test]
@@ -533,21 +482,18 @@ mod tests {
             .insert_resource(WaterSurface {
                 material: handle.clone(),
                 ring_materials: vec![],
-            })
-            .insert_resource(BoatFleet {
-                enabled: true,
-                speed: 6.0,
             });
-        app.world_mut().spawn(Boat::default());
+        app.world_mut().spawn((
+            rig(),
+            WakeMotion {
+                heading: Vec2::Y,
+                speed: 6.0,
+                ..default()
+            },
+            WakeTrail::default(),
+        ));
         for step in 1..=6 {
-            for mut boat in app
-                .world_mut()
-                .query::<&mut Boat>()
-                .iter_mut(app.world_mut())
-            {
-                boat.position = Vec2::new(step as f32 * 4.0, 0.0);
-            }
-            app.update();
+            sail(&mut app, step as f32 * 4.0, 0.0);
         }
 
         let material = app

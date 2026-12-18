@@ -7,7 +7,7 @@ use bevy::prelude::*;
 pub use body::{
     BuoyancyProbe, BuoyancyWaterSamples, Buoyant, WaterPointSample, submerged_fraction,
 };
-pub use hull::{HullRide, settle_hulls};
+pub use hull::{HullRide, HullSpringConfig, settle_hulls};
 pub use solver::{BodyFrame, added_mass, angular_damping, apply_to};
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]

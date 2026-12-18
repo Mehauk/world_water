@@ -58,6 +58,7 @@ fn every_self_contained_library_validates_as_wgsl() {
         "water/coast",
         "water/foam",
         "water/caustics",
+        "water/wetness",
     ] {
         assert!(
             report.libraries.iter().any(|name| name == expected),
@@ -160,27 +161,31 @@ fn the_water_vertex_shader_validates_as_wgsl() {
 }
 
 #[test]
-fn the_wet_sand_shader_validates_as_wgsl() {
+fn the_wetness_library_validates_as_wgsl() {
     let (resolver, _) = shader_tree();
-    let source = include_str!("../src/shaders/terrain/wet_sand.wesl");
+    let source = include_str!("../src/shaders/water/wetness.wesl");
     resolver
-        .validate("world_water", "shaders/terrain/wet_sand", source)
-        .unwrap_or_else(|error| panic!("wet_sand.wesl failed WGSL validation:\n{error}"));
+        .validate("world_water", "shaders/water/wetness", source)
+        .unwrap_or_else(|error| panic!("wetness.wesl failed WGSL validation:\n{error}"));
     let wgsl = transpile_with_defs(
         &resolver,
         "world_water",
-        "shaders/terrain/wet_sand",
+        "shaders/water/wetness",
         &[],
-        true,
+        false,
     )
-    .expect("the wet sand shader transpiles");
+    .expect("the wetness library transpiles");
     assert!(
-        wgsl.contains("terrain_height_at"),
-        "the wet band must follow the same ground the water shades against"
+        wgsl.contains("flood_fade"),
+        "standing flood must soak the shore"
     );
     assert!(
-        wgsl.contains("flood_depth_at"),
-        "standing flood must soak the sand"
+        wgsl.contains("max(water_height, wetness_height)"),
+        "the wet band rides the higher of the sea level and the soaked line"
+    );
+    assert!(
+        wgsl.contains("apply_wet_pbr"),
+        "the wet PBR response ships with the library"
     );
 }
 
