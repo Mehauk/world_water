@@ -1,4 +1,4 @@
-import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_rg};
+import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_rg, field2d_sample_rgba};
 import package::shaders::water::swell_types::{SwellSet, swell_normal};
 import package::shaders::water::wake::WakeSet;
 
@@ -6,6 +6,8 @@ const FOAM_SIM_CREST_FLOOR: f32 = 0.28;
 const FOAM_SIM_CREST_CEIL: f32 = 0.55;
 const FOAM_SIM_RIVER_FLOOR: f32 = 1.2;
 const FOAM_SIM_RIVER_CEIL: f32 = 3.0;
+const FOAM_SIM_CHUTE_FLOOR: f32 = 0.15;
+const FOAM_SIM_CHUTE_CEIL: f32 = 0.6;
 const FOAM_SIM_WAKE_WIDTH: f32 = 2.2;
 const FOAM_SIM_WAKE_HEADS: u32 = 4u;
 const FOAM_SIM_WAKE_NODES: u32 = 48u;
@@ -142,8 +144,11 @@ fn foam_wake_source(world_xz: vec2<f32>) -> f32 {
     return clamp(foam, 0.0, 1.0);
 }
 
-fn foam_river_source(velocity: vec2<f32>) -> f32 {
-    return smoothstep(FOAM_SIM_RIVER_FLOOR, FOAM_SIM_RIVER_CEIL, length(velocity));
+fn foam_river_source(world_xz: vec2<f32>, velocity: vec2<f32>) -> f32 {
+    let flow = field2d_sample_rgba(foam_flow_map, foam_flow_field, world_xz);
+    let rapid = smoothstep(FOAM_SIM_RIVER_FLOOR, FOAM_SIM_RIVER_CEIL, length(velocity));
+    let chute = smoothstep(FOAM_SIM_CHUTE_FLOOR, FOAM_SIM_CHUTE_CEIL, flow.a);
+    return clamp(max(rapid, chute), 0.0, 1.0);
 }
 
 fn foam_in_strip(line: i32, start: i32, strips: i32) -> bool {
@@ -178,7 +183,7 @@ fn foam_advect_step(@builtin(global_invocation_id) gid: vec3<u32>) {
                 foam_crest_source(world) * foam_sim.crest_gain,
                 foam_wake_source(world) * foam_sim.wake_gain,
             ),
-            foam_river_source(velocity) * foam_sim.river_gain,
+            foam_river_source(world, velocity) * foam_sim.river_gain,
         ),
         0.0,
         1.0,

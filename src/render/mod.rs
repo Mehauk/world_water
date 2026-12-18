@@ -211,6 +211,10 @@ pub struct WaterParams {
     pub ocean_body: f32,
     pub ssr_steps: f32,
     pub reflection_sphere: Vec4,
+    pub body_follows_mesh: f32,
+    pub chute_waves: f32,
+    pub pad0: f32,
+    pub pad1: f32,
 }
 
 impl Default for WaterParams {
@@ -230,6 +234,10 @@ impl Default for WaterParams {
             ocean_body: 0.0,
             ssr_steps: 16.0,
             reflection_sphere: Vec4::ZERO,
+            body_follows_mesh: 0.0,
+            chute_waves: 0.0,
+            pad0: 0.0,
+            pad1: 0.0,
         }
     }
 }
@@ -1225,7 +1233,7 @@ mod tests {
 
     #[test]
     fn params_uniform_embeds_the_shared_optics() {
-        assert_eq!(WaterParams::min_size().get(), 192);
+        assert_eq!(WaterParams::min_size().get(), 208);
         let source = include_str!("../shaders/water/types.wesl");
         assert!(source.contains("optics: WaterOptics,"));
     }
@@ -1585,7 +1593,7 @@ mod tests {
     fn params_carry_the_refraction_strength() {
         let source = include_str!("../shaders/water/types.wesl");
         assert!(source.contains("refraction: f32,"));
-        assert_eq!(WaterParams::min_size().get(), 192);
+        assert_eq!(WaterParams::min_size().get(), 208);
     }
 
     #[test]

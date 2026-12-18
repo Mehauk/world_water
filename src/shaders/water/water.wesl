@@ -26,6 +26,7 @@ import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
 import package::shaders::water::types::{WaterContext, water};
 import package::shaders::water::wake::wake_effects;
+import package::shaders::water::waterfall::{boil_froth, cascade_amount, curtain_foam};
 
 const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
@@ -80,6 +81,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     if (!ocean_body) {
         edge_fade = flood_fade(max(flood, max(water.water_height - terrain_height_at(ctx.p.xz), 0.0)));
+    }
+    var chute = vec2<f32>(0.0);
+    @if(VERTEX_UVS_B) {
+        chute = in.uv_b;
+    }
+    var profile = vec4<f32>(1.0, 0.0, 0.0, 0.0);
+    @if(VERTEX_COLORS) {
+        profile = in.color;
+    }
+    var follows = false;
+    if (!ocean_body && water.body_follows_mesh > 0.5) {
+        follows = true;
+        edge_fade = edge_fade * smoothstep(0.0, 0.12, 1.0 - abs(chute.x * 2.0 - 1.0));
     }
 
     ctx.detail = vec2<f32>(0.0);
@@ -253,6 +267,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         if (!front) {
             ctx.foam = ctx.foam * WATER_BACKFACE_FOAM;
             ctx.veil = ctx.veil * WATER_BACKFACE_FOAM;
+        }
+        if (follows) {
+            let cascade = cascade_amount(profile.y);
+            if (cascade > 0.0) {
+                let curtain = curtain_foam(chute, water.time, cascade);
+                ctx.foam = clamp(max(ctx.foam, curtain), 0.0, 1.0);
+                ctx.veil = clamp(max(ctx.veil, curtain * cascade), 0.0, 1.0);
+            }
+            if (profile.w > 0.0) {
+                ctx.foam = clamp(ctx.foam + boil_froth(profile.w), 0.0, 1.0);
+                ctx.veil = clamp(ctx.veil + profile.w, 0.0, 1.0);
+            }
         }
         if (ctx.foam > 0.0) {
             pbr_input.N = tilt_normal(pbr_input.N, foam_normal_bump(ctx.p.xz, foam_flow, water.time) * ctx.foam);

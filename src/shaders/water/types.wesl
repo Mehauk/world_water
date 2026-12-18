@@ -15,6 +15,10 @@ struct WaterParams {
     ocean_body: f32,
     ssr_steps: f32,
     reflection_sphere: vec4<f32>,
+    body_follows_mesh: f32,
+    chute_waves: f32,
+    pad0: f32,
+    pad1: f32,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)

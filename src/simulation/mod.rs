@@ -6,6 +6,7 @@ use bevy::{
 };
 
 pub mod foam;
+pub mod particles;
 pub mod foam_advect;
 pub mod ripples;
 pub mod surface_waves;

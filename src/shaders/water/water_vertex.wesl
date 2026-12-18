@@ -61,7 +61,19 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 @if(VERTEX_POSITIONS) {
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
     let swell_rest = out.world_position.xz;
-    let shape = water_surface_shape(swell_rest);
+    var mesh_normal = vec3<f32>(0.0, 1.0, 0.0);
+    @if(VERTEX_NORMALS && !SKINNED) {
+        mesh_normal = out.world_normal;
+    }
+    var chute = vec2<f32>(0.0);
+    @if(VERTEX_UVS_B) {
+        chute = vertex.uv_b;
+    }
+    var profile = vec4<f32>(1.0, 0.0, 0.0, 0.0);
+    @if(VERTEX_COLORS) {
+        profile = vertex.color;
+    }
+    let shape = water_surface_shape(swell_rest, out.world_position.y, mesh_normal, chute, profile);
     out.world_position = vec4<f32>(shape.world.x, shape.world.y, shape.world.z, out.world_position.w);
     @if(VERTEX_NORMALS && !SKINNED) {
         out.world_normal = shape.normal;

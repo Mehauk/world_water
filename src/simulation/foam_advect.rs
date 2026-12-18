@@ -30,7 +30,7 @@ pub const FOAM_SIM_TEXEL: f32 = 0.5;
 pub const FOAM_SIM_SHADER_PATH: &str = "embedded://world_water/shaders/water/foam_sim.wesl";
 
 const FOAM_FORMAT: TextureFormat = TextureFormat::Rg16Float;
-const FLOW_FORMAT: TextureFormat = TextureFormat::Rg32Float;
+const FLOW_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 const FOAM_WORKGROUP: u32 = 8;
 const FOAM_DECAY: f32 = 0.35;
 const FOAM_AERATION_DECAY: f32 = 0.12;
@@ -168,10 +168,11 @@ fn upload_foam_flow_field(
         return;
     }
     let resolution = field.spec.resolution;
-    let mut bytes = Vec::with_capacity((resolution as usize) * (resolution as usize) * 8);
-    for flow in &field.flow {
-        bytes.extend_from_slice(&flow.x.to_ne_bytes());
-        bytes.extend_from_slice(&flow.y.to_ne_bytes());
+    let mut bytes = Vec::with_capacity((resolution as usize) * (resolution as usize) * 16);
+    for texel in field.body_field_rgba() {
+        for channel in texel {
+            bytes.extend_from_slice(&channel.to_ne_bytes());
+        }
     }
     let mut image = Image::new(
         Extent3d {

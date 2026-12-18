@@ -59,6 +59,7 @@ fn every_self_contained_library_validates_as_wgsl() {
         "water/coast",
         "water/foam",
         "water/foam_advect",
+        "water/waterfall",
         "water/caustics",
         "water/wetness",
     ] {
@@ -88,6 +89,9 @@ fn water_defs(fft: bool, body_foam: bool) -> Vec<(&'static str, bool)> {
         ("VIEW_TRANSMISSION_TEXTURE", true),
         ("VERTEX_POSITIONS", true),
         ("VERTEX_NORMALS", true),
+        ("VERTEX_UVS_A", true),
+        ("VERTEX_UVS_B", true),
+        ("VERTEX_COLORS", true),
     ]
 }
 

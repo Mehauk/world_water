@@ -54,6 +54,9 @@ pub use simulation::foam_advect::{
     FOAM_SIM_SHADER_PATH, FOAM_SIM_SIZE, FOAM_SIM_TEXEL, FoamAdvectPlugin, FoamSimInputs,
     foam_origin_cell,
 };
+pub use simulation::particles::{
+    SprayEmitter, SprayEmitters, SprayParticle, SprayPlugin, SpraySim,
+};
 pub use simulation::surface_waves::*;
 pub use simulation::{
     FieldUpdate, ScalarFieldUpload, scalar_field_image, scalar_field_matches,
@@ -94,6 +97,9 @@ impl Plugin for WaterPlugin {
         }
         if !app.is_plugin_added::<simulation::foam_advect::FoamAdvectPlugin>() {
             app.add_plugins(simulation::foam_advect::FoamAdvectPlugin);
+        }
+        if !app.is_plugin_added::<simulation::particles::SprayPlugin>() {
+            app.add_plugins(simulation::particles::SprayPlugin);
         }
 
         app.init_resource::<SeaState>()
