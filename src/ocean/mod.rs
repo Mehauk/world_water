@@ -225,14 +225,19 @@ impl SeaState {
         } else {
             swell * shore_vert_damp(rest_depth)
         };
-        let swash = if coastal && self.swells_enabled {
-            let phase = coast_phase_at(bed, self.sea_level, &coast, x, z, time);
-            coast.swash_at(rest_depth, phase)
+        let swash = if coastal {
+            self.swash_height_at(bed, x, z, time)
         } else {
             0.0
         };
-        let trough_floor = -(rest_depth - TROUGH_CLEARANCE).max(0.0);
-        self.sea_level + (swell + swash).max(trough_floor)
+        self.sea_level + sea_surface_offset(swell, swash, rest_depth)
+    }
+
+    pub fn swash_height_at(&self, bed: &dyn SeaBed, x: f32, z: f32, time: f32) -> f32 {
+        if !self.coast_enabled || !self.swells_enabled {
+            return 0.0;
+        }
+        coast_swash_at(bed, self.sea_level, &self.coast_uniform(), x, z, time)
     }
 
     pub fn swell_displacement_at(&self, bed: &dyn SeaBed, x: f32, z: f32, time: f32) -> f32 {
@@ -440,6 +445,24 @@ pub fn coast_phase_at(
     let depth = (sea_level - bed.ground_height(x, z)).max(0.0);
     let wobble_arg = x * COAST_WOBBLE.x + z * COAST_WOBBLE.y + time * COAST_WOBBLE_RATE;
     coast.shoal_phase(depth, slope) + coast.omega() * time + 0.4 * wobble_arg.sin()
+}
+
+pub fn coast_swash_at(
+    bed: &dyn SeaBed,
+    sea_level: f32,
+    coast: &WaterCoast,
+    x: f32,
+    z: f32,
+    time: f32,
+) -> f32 {
+    let rest_depth = sea_level - bed.ground_height(x, z);
+    let phase = coast_phase_at(bed, sea_level, coast, x, z, time);
+    coast.swash_at(rest_depth, phase)
+}
+
+pub fn sea_surface_offset(swell: f32, swash: f32, rest_depth: f32) -> f32 {
+    let trough_floor = -(rest_depth - TROUGH_CLEARANCE).max(0.0);
+    (swell + swash).max(trough_floor)
 }
 
 pub(crate) fn poll_fft_bake(

@@ -30,12 +30,11 @@ pub use ocean::hex_tiling::*;
 pub use ocean::lean::*;
 pub use ocean::quality::{PassBudget, WaterQuality, WaterQualityConfig, vram_bytes};
 pub use ocean::{
-    DyeBand, SeaState, SeaViewer, coast_phase_at, terrain_gradient, weather_gains,
-    weather_strengths,
+    DyeBand, SeaState, SeaViewer, coast_phase_at, coast_swash_at, sea_surface_offset,
+    terrain_gradient, weather_gains, weather_strengths,
 };
 pub use query::{
-    FloatingHull, HullEmission, WaterQuery, WaterSample, beer_lambert, light_shaft_intensity,
-    step_hull, submerged_at,
+    WaterQuery, WaterSample, beer_lambert, light_shaft_intensity, submerged_at,
 };
 pub use render::mesh::{Sea, SeaRing};
 pub use render::prepass::*;

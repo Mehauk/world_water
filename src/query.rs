@@ -1,16 +1,9 @@
 use bevy::prelude::*;
-use crate::WakeSurge;
 
 use crate::bodies::WaterBodyId;
 use crate::buoyancy::{BuoyancyWaterSamples, Buoyant, WaterPointSample};
 
-pub const WATER_DENSITY: f32 = 1000.0;
-pub const GRAVITY: f32 = 9.81;
-pub const SURFACE_WAVE_RANGE: f32 = 40.0;
-pub const SPRAY_SPEED: f32 = 1.0;
-pub const STAMP_MIN: f32 = 0.01;
 const MIN_NORMAL_UP: f32 = 1.0e-3;
-const PITCH_RATE: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct WaterSample {
@@ -88,98 +81,6 @@ impl WaterQuery {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct FloatingHull {
-    pub position: Vec3,
-    pub velocity: Vec3,
-    pub up: Vec3,
-    pub heading: Vec2,
-    pub mass: f32,
-    pub volume: f32,
-    pub hull_height: f32,
-    pub drag_coefficient: f32,
-}
-
-impl FloatingHull {
-    pub fn new(mass: f32, volume: f32) -> Self {
-        Self {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            up: Vec3::Y,
-            heading: Vec2::X,
-            mass,
-            volume,
-            hull_height: 1.0,
-            drag_coefficient: 50.0,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct HullEmission {
-    pub stamp: Option<(Vec2, f32)>,
-    pub particle: Option<(Vec2, Vec2)>,
-    pub wake: Option<WakeSurge>,
-}
-
-pub fn step_hull(
-    hull: &mut FloatingHull,
-    query: &WaterQuery,
-    player: Option<Vec2>,
-    dt: f32,
-) -> HullEmission {
-    let mut emission = HullEmission::default();
-    let mut force = vec3(0.0, -hull.mass * GRAVITY, 0.0);
-    let mut flow = Vec3::ZERO;
-    if let Some(sample) = query.sample(hull.position.xz()) {
-        let bottom = hull.position.y - hull.hull_height * 0.5;
-        let submerged = ((sample.surface - bottom) / hull.hull_height).clamp(0.0, 1.0);
-        force.y += WATER_DENSITY * GRAVITY * hull.volume * submerged;
-        flow = sample.velocity;
-        let blend = (dt * PITCH_RATE).min(1.0);
-        hull.up = hull.up.lerp(sample.normal, blend).normalize();
-    }
-    let relative = hull.velocity - flow;
-    force -= hull.drag_coefficient * relative;
-    hull.velocity += force * (dt / hull.mass);
-    hull.position += hull.velocity * dt;
-
-    let planar = hull.position.xz();
-    let near_player = player.is_some_and(|p| planar.distance(p) < SURFACE_WAVE_RANGE);
-    if near_player {
-        let stamp = -hull.velocity.y * hull.mass / 1000.0;
-        if stamp.abs() > STAMP_MIN {
-            emission.stamp = Some((planar, stamp));
-        }
-        let slip = hull.velocity.xz() - flow.xz();
-        if slip.length() > SPRAY_SPEED {
-            let bow = planar + hull.heading;
-            emission.particle = Some((bow, -hull.heading * slip.length() * 0.05));
-        }
-    } else {
-        let speed = hull.velocity.xz().length();
-        if speed > SPRAY_SPEED {
-            emission.wake = Some(WakeSurge {
-                position: planar,
-                direction: hull.heading,
-                speed,
-                initial_speed: speed,
-                age: 0.0,
-                lifetime: 20.0,
-                beam: 0.3,
-                length: 8.0,
-                gain: 0.5,
-                full_speed: 6.0,
-                pad0: 0.0,
-                pad1: 0.0,
-                pad2: 0.0,
-                pad3: 0.0,
-            });
-        }
-    }
-    emission
-}
-
 pub fn submerged_at(camera: Vec3, query: &WaterQuery) -> Option<(f32, WaterBodyId)> {
     let sample = query.sample(camera.xz())?;
     if camera.y < sample.surface {
@@ -200,7 +101,7 @@ pub fn light_shaft_intensity(depth: f32, sun_dot_view: f32, anisotropy: f32, ran
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::simulation::surface_waves::{SurfaceWaveField, SurfaceWaveParams};
+    use crate::buoyancy::BuoyancyProbe;
 
     #[test]
     fn the_mountain_lake_diving_transition_reads_its_own_body() {
@@ -278,13 +179,13 @@ mod tests {
         assert!(near > far && near > away && away >= 0.0);
     }
 
-    fn flowing(water: Vec3, surface: f32) -> WaterQuery {
+    fn sloped() -> WaterQuery {
         let mut query = WaterQuery::new();
-        query.push(move |_| {
+        query.push(|at| {
             Some(WaterSample {
-                surface,
+                surface: at.x * 0.5,
                 normal: Vec3::Y,
-                velocity: water,
+                velocity: Vec3::X,
                 depth: 5.0,
                 body: WaterBodyId::OCEAN,
             })
@@ -293,91 +194,28 @@ mod tests {
     }
 
     #[test]
-    fn the_hull_drifts_downstream_with_the_flow() {
-        let query = flowing(vec3(1.0, 0.0, 0.0), 0.0);
-        let mut hull = FloatingHull::new(500.0, 1.0);
-        for _ in 0..3600 {
-            step_hull(&mut hull, &query, None, 1.0 / 60.0);
-        }
-        assert!(
-            hull.velocity.x > 0.9,
-            "the hull matches the current: {}",
-            hull.velocity.x
-        );
-        assert!(hull.position.x > 10.0, "the hull drifted: {}", hull.position.x);
-        assert!(hull.position.y.abs() < 0.1, "the hull floats level: {}", hull.position.y);
+    fn every_probe_reads_the_water_at_its_own_station() {
+        let buoyant = Buoyant::with_probes(vec![
+            BuoyancyProbe::new(Vec3::ZERO, 0.4, 0.5),
+            BuoyancyProbe::new(Vec3::X * 4.0, 0.4, 0.5),
+        ]);
+        let mut samples = BuoyancyWaterSamples::default();
+        sloped().sample_probes(&buoyant, Vec3::ZERO, Quat::IDENTITY, &mut samples);
+        let heights: Vec<f32> = samples
+            .samples
+            .iter()
+            .map(|sample| sample.surface_height.unwrap())
+            .collect();
+        assert_eq!(heights, vec![0.0, 2.0], "the stations read along the slope");
+        assert_eq!(samples.samples[0].flow, Vec3::X, "and the current with it");
     }
 
     #[test]
-    fn the_hull_pitches_with_the_wave_slope() {
-        let mut query = WaterQuery::new();
-        query.push(|p| {
-            Some(WaterSample {
-                surface: 0.2 * p.x,
-                normal: vec3(-0.2, 2.0, 0.0).normalize(),
-                velocity: Vec3::ZERO,
-                depth: 5.0,
-                body: WaterBodyId::OCEAN,
-            })
-        });
-        let mut hull = FloatingHull::new(500.0, 1.0);
-        for _ in 0..60 {
-            step_hull(&mut hull, &query, None, 1.0 / 60.0);
-        }
-        assert!(hull.up.x < -0.05, "the hull pitches up the slope: {:?}", hull.up);
-    }
-
-    #[test]
-    fn the_hull_stamps_only_near_the_player() {
-        let query = flowing(Vec3::ZERO, 0.0);
-        let mut hull = FloatingHull::new(500.0, 1.0);
-        hull.velocity.y = -2.0;
-        let near = step_hull(&mut hull, &query, Some(Vec2::new(10.0, 0.0)), 1.0 / 60.0);
-        assert!(near.stamp.is_some(), "a bobbing hull stamps the surface wave field");
-        let (stamp_pos, strength) = near.stamp.unwrap();
-        assert!(strength > 0.5, "a descending hull pushes water up: {strength}");
-        assert!((stamp_pos.x - 0.0).abs() < 0.1);
-        hull.velocity.y = -2.0;
-        let far = step_hull(&mut hull, &query, Some(Vec2::new(100.0, 0.0)), 1.0 / 60.0);
-        assert!(far.stamp.is_none(), "beyond 40m the hull stops stamping");
-    }
-
-    #[test]
-    fn the_hull_emits_spray_nearby_and_wake_afar() {
-        let query = flowing(Vec3::ZERO, 0.0);
-        let mut hull = FloatingHull::new(500.0, 1.0);
-        hull.velocity.x = 5.0;
-        let near = step_hull(&mut hull, &query, Some(Vec2::new(5.0, 0.0)), 1.0 / 60.0);
-        assert!(near.particle.is_some(), "fast slip throws bow spray");
-        assert!(near.wake.is_none());
-        hull.velocity.x = 5.0;
-        let far = step_hull(&mut hull, &query, None, 1.0 / 60.0);
-        let wake = far.wake.expect("a distant hull leaves an analytical wake");
-        assert!((wake.speed - 5.0).abs() < 0.1);
-        assert_eq!(wake.direction, Vec2::X);
-    }
-
-    #[test]
-    fn the_hull_ripples_round_a_walled_obstacle() {
-        let mut field = SurfaceWaveField::new(32, SurfaceWaveParams::default());
-        for y in 0..28 {
-            field.set_boundary(16, y, true);
-        }
-        let query = flowing(Vec3::ZERO, 0.0);
-        let mut hull = FloatingHull::new(500.0, 1.0);
-        hull.position = vec3(8.0, 0.0, 16.0);
-        hull.velocity.y = -2.0;
-        let emission = step_hull(&mut hull, &query, Some(Vec2::new(8.0, 16.0)), 1.0 / 60.0);
-        let (stamp_pos, strength) = emission.stamp.expect("the hull stamps where it is");
-        field.stamp(stamp_pos.x as usize, stamp_pos.y as usize, strength);
-        let mut beyond = 0.0f32;
-        for _ in 0..300 {
-            field.step();
-            beyond = beyond.max(field.sample(IVec2::new(24, 16)));
-        }
-        assert!(
-            beyond > 1.0e-3,
-            "the ripple diffracts around the wall: {beyond}"
-        );
+    fn a_probe_over_dry_ground_reads_nothing() {
+        let buoyant = Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.4, 1.0)]);
+        let mut samples = BuoyancyWaterSamples::default();
+        WaterQuery::new().sample_probes(&buoyant, Vec3::ZERO, Quat::IDENTITY, &mut samples);
+        assert_eq!(samples.samples.len(), 1);
+        assert_eq!(samples.samples[0].surface_height, None);
     }
 }

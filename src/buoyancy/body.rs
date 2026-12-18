@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 
 const CHEST_SHARE: f32 = 0.75;
+const ADDED_MASS_COEFFICIENT: f32 = 0.5;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct BuoyancyProbe {
@@ -72,6 +73,7 @@ pub struct Buoyant {
     pub enabled: bool,
     pub lift_enabled: bool,
     pub density_ratio: f32,
+    pub added_mass_coefficient: f32,
     pub linear_drag: Vec3,
     pub quadratic_drag: Vec3,
     pub angular_drag: f32,
@@ -84,6 +86,7 @@ impl Default for Buoyant {
             enabled: true,
             lift_enabled: true,
             density_ratio: 1.25,
+            added_mass_coefficient: ADDED_MASS_COEFFICIENT,
             linear_drag: Vec3::splat(0.9),
             quadratic_drag: Vec3::splat(0.15),
             angular_drag: 3.0,
@@ -141,6 +144,11 @@ impl Buoyant {
         self.linear_drag = linear;
         self.quadratic_drag = quadratic;
         self.angular_drag = angular;
+        self
+    }
+
+    pub fn with_added_mass(mut self, coefficient: f32) -> Self {
+        self.added_mass_coefficient = coefficient;
         self
     }
 
