@@ -16,7 +16,9 @@ fn glue(source: &str) -> String {
 fn water_blueprint_composes_with_default_slots() {
     let composed = compose_wesl(&water_blueprint(), &[]);
     assert!(composed.source.contains("prepass_depth(in.position, 0u)"));
-    assert!(composed.source.contains("foam_web(ctx.p.xz, water.time);"));
+    assert!(composed
+        .source
+        .contains("ctx.pattern = foam_lace(ctx.p.xz, foam_flow, water.time, pixel_footprint);"));
     assert!(composed.source.contains("water_volume_in_scatter(pbr_input.V"));
     assert!(composed.source.ends_with("    return out;\n}\n"));
 }
@@ -43,7 +45,7 @@ fn wake_trail_swaps_pattern_without_touching_roughness() {
         ),
         ShaderHookPoint::append(
             ShaderHook::FoamEdge,
-            "        ctx.edge = max(ctx.edge, wake_edge(ctx.p));\n",
+            "        ctx.obstacle_edge = max(ctx.obstacle_edge, wake_edge(ctx.p));\n",
         ),
     ];
     let composed = compose_wesl(&water_blueprint(), &[wake]);

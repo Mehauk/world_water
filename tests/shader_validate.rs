@@ -29,6 +29,7 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
         "water/subd_sort",
         "water/screen_space_grid",
         "water/surface_wave",
+        "water/foam_sim",
         "water/water_prepass",
         "water/hex_tiling",
         "water/lean",
@@ -57,6 +58,7 @@ fn every_self_contained_library_validates_as_wgsl() {
         "water/fft",
         "water/coast",
         "water/foam",
+        "water/foam_advect",
         "water/caustics",
         "water/wetness",
     ] {
@@ -81,6 +83,7 @@ fn water_defs(fft: bool, body_foam: bool) -> Vec<(&'static str, bool)> {
         ("WATER_REFRACT", true),
         ("WATER_FFT", fft),
         ("WATER_COAST", true),
+        ("WATER_FOAM_ADVECT", fft),
         ("DEPTH_PREPASS", true),
         ("VIEW_TRANSMISSION_TEXTURE", true),
         ("VERTEX_POSITIONS", true),
@@ -108,13 +111,18 @@ fn the_composed_water_fragment_shader_validates_as_wgsl() {
             "DEPTH_PREPASS must keep the depth probe"
         );
         assert!(
-            wgsl.contains("foam_web"),
+            wgsl.contains("foam_lace"),
             "WATER_FOAM must keep the foam pattern"
         );
         assert_eq!(
             wgsl.contains("fft_surface"),
             fft,
             "the FFT surface branch must follow WATER_FFT"
+        );
+        assert_eq!(
+            wgsl.contains("advected_foam_at"),
+            fft,
+            "the advected foam read must follow WATER_FOAM_ADVECT"
         );
         assert_eq!(
             wgsl.contains("volume_sample_world"),
@@ -187,6 +195,85 @@ fn the_wetness_library_validates_as_wgsl() {
         wgsl.contains("apply_wet_pbr"),
         "the wet PBR response ships with the library"
     );
+}
+
+#[test]
+fn the_foam_library_ships_both_foam_layers() {
+    let (resolver, _) = shader_tree();
+    let source = include_str!("../src/shaders/water/foam.wesl");
+    resolver
+        .validate("world_water", "shaders/water/foam", source)
+        .unwrap_or_else(|error| panic!("foam.wesl failed WGSL validation:\n{error}"));
+    let wgsl = transpile_with_defs(&resolver, "world_water", "shaders/water/foam", &[], false)
+        .expect("the foam library transpiles");
+    assert!(
+        wgsl.contains("flow_advect_uv"),
+        "the surface lace must be advected by the local flow"
+    );
+    assert!(
+        wgsl.contains("fract("),
+        "the lace scroll must wrap per cell so it never pops"
+    );
+    assert!(
+        wgsl.contains("foam_subsurface"),
+        "the aerated bubble veil ships with the library"
+    );
+    assert!(
+        wgsl.contains("foam_sun_shade"),
+        "the foam must be wrap-lit by the sun, not flat-tinted"
+    );
+    assert!(
+        wgsl.contains("FOAM_BUBBLE_FADE_FAR"),
+        "the fine lace must fade on a pixel footprint, not a view distance"
+    );
+}
+
+#[test]
+fn the_foam_sim_compute_keeps_its_own_bindings() {
+    let (resolver, _) = shader_tree();
+    let source = include_str!("../src/shaders/water/foam_sim.wesl");
+    resolver
+        .validate("world_water", "shaders/water/foam_sim", source)
+        .unwrap_or_else(|error| panic!("foam_sim.wesl failed WGSL validation:\n{error}"));
+    let wgsl = transpile_with_defs(&resolver, "world_water", "shaders/water/foam_sim", &[], true)
+        .expect("the foam sim transpiles");
+    assert!(
+        wgsl.contains("foam_advect_step") && wgsl.contains("foam_clear_strips"),
+        "both foam passes must survive transpilation"
+    );
+    assert!(
+        !wgsl.contains("binding(119)"),
+        "the material wake uniform must not leak into the compute module"
+    );
+    assert!(
+        wgsl.contains("rg16float"),
+        "the foam field must stay a 16-bit ping-pong"
+    );
+}
+
+#[test]
+fn the_water_shader_fades_foam_on_pixels_not_view_distance() {
+    let shipped = include_str!("../src/shaders/water/water.wesl");
+    assert!(
+        !shipped.contains("view_fade"),
+        "the hard 60 m foam cutoff must be gone"
+    );
+    assert!(
+        shipped.contains("fwidth(ctx.p.xz)"),
+        "foam detail must be gated on the screen-space footprint"
+    );
+    for channel in [
+        "ctx.shore_edge",
+        "ctx.crest_edge",
+        "ctx.river_edge",
+        "ctx.obstacle_edge",
+        "ctx.advected_foam",
+    ] {
+        assert!(
+            shipped.contains(channel),
+            "{channel} must stay a separate foam channel"
+        );
+    }
 }
 
 #[test]

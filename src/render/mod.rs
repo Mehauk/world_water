@@ -547,6 +547,7 @@ pub struct WaterMaterialKey {
     pub refract: bool,
     pub fft: bool,
     pub coast: bool,
+    pub foam_advected: bool,
     pub override_shader: Option<Uuid>,
 }
 
@@ -563,6 +564,7 @@ impl From<&WaterMaterialExt> for WaterMaterialKey {
             refract: ext.refract,
             fft: ext.fft,
             coast: ext.coast,
+            foam_advected: ext.foam_advected,
             override_shader: ext.override_shader.as_ref().and_then(shader_override_uuid),
         }
     }
@@ -580,6 +582,7 @@ pub fn water_shader_defs(key: &WaterMaterialKey) -> Vec<ShaderDefVal> {
         ShaderDefVal::Bool("WATER_REFRACT".into(), key.refract),
         ShaderDefVal::Bool("WATER_FFT".into(), key.fft),
         ShaderDefVal::Bool("WATER_COAST".into(), key.coast),
+        ShaderDefVal::Bool("WATER_FOAM_ADVECT".into(), key.foam_advected),
     ]
 }
 
@@ -640,6 +643,10 @@ pub struct WaterMaterialExt {
     pub wakes: WakeSet,
     #[uniform(120)]
     pub coast_settings: WaterCoast,
+    #[uniform(126)]
+    pub foam_field: WorldField,
+    #[texture(127, sample_type = "float", filterable = false)]
+    pub foam_map: Handle<Image>,
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
@@ -650,6 +657,7 @@ pub struct WaterMaterialExt {
     pub refract: bool,
     pub fft: bool,
     pub coast: bool,
+    pub foam_advected: bool,
     pub override_shader: Option<Handle<Shader>>,
 }
 
@@ -676,6 +684,8 @@ impl Default for WaterMaterialExt {
             dynamic_params: default(),
             wakes: default(),
             coast_settings: default(),
+            foam_field: default(),
+            foam_map: default(),
             foam: true,
             optics: true,
             ripples: true,
@@ -686,6 +696,7 @@ impl Default for WaterMaterialExt {
             refract: true,
             fft: false,
             coast: true,
+            foam_advected: false,
             override_shader: None,
         }
     }
@@ -889,12 +900,12 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::FoamEdge,
-        default: "        var shore_edge = shore_edge_mask(vertical_depth, water.foam_width);\n        @if(WATER_COAST) {\n            shore_edge = shore_edge * shore_foam_lip(vertical_depth);\n        }\n        ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));\n        @if(WATER_FFT) {\n            ctx.edge = max(ctx.edge, ctx.fft_foam);\n        }\n",
+        default: "        var shore_edge = shore_edge_mask(vertical_depth, water.foam_width);\n        @if(WATER_COAST) {\n            shore_edge = shore_edge * shore_foam_lip(vertical_depth);\n        }\n        ctx.shore_edge = shore_edge;\n        ctx.crest_edge = ripple_foam_edge(length(ctx.ripple), water.ripple_foam);\n        @if(WATER_DETAIL) {\n            ctx.crest_edge = max(ctx.crest_edge, detail_foam(ctx.detail));\n        }\n        ctx.crest_edge = max(ctx.crest_edge, crest_foam(swell_tilt));\n        @if(WATER_FFT) {\n            ctx.crest_edge = max(ctx.crest_edge, ctx.fft_foam);\n        }\n",
         locator: None,
     },
     ShaderSlot {
         hook: ShaderHook::FoamPattern,
-        default: "        ctx.pattern = foam_web(ctx.p.xz, water.time);\n",
+        default: "        ctx.pattern = foam_lace(ctx.p.xz, foam_flow, water.time, pixel_footprint);\n",
         locator: None,
     },
     ShaderSlot {

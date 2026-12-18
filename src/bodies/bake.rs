@@ -119,7 +119,7 @@ pub struct LakeBasinShape {
     pub level: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Resource, Clone, Debug)]
 pub struct BakedWaterField {
     pub spec: WaterBakeSpec,
     pub height: Vec<f32>,

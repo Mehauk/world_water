@@ -50,6 +50,10 @@ pub use render::{
     water_blueprint, water_shader_defs,
 };
 pub use simulation::foam::{WaterFoamBody, sync_body_foam};
+pub use simulation::foam_advect::{
+    FOAM_SIM_SHADER_PATH, FOAM_SIM_SIZE, FOAM_SIM_TEXEL, FoamAdvectPlugin, FoamSimInputs,
+    foam_origin_cell,
+};
 pub use simulation::surface_waves::*;
 pub use simulation::{
     FieldUpdate, ScalarFieldUpload, scalar_field_image, scalar_field_matches,
@@ -87,6 +91,9 @@ impl Plugin for WaterPlugin {
         }
         if !app.is_plugin_added::<simulation::wake::WakeCorePlugin>() {
             app.add_plugins(simulation::wake::WakeCorePlugin);
+        }
+        if !app.is_plugin_added::<simulation::foam_advect::FoamAdvectPlugin>() {
+            app.add_plugins(simulation::foam_advect::FoamAdvectPlugin);
         }
 
         app.init_resource::<SeaState>()

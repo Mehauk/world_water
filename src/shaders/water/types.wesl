@@ -22,11 +22,15 @@ var<uniform> water: WaterParams;
 
 struct WaterContext {
     p: vec3<f32>,
-    view_fade: f32,
     depth: f32,
-    edge: f32,
+    shore_edge: f32,
+    crest_edge: f32,
+    river_edge: f32,
+    obstacle_edge: f32,
+    advected_foam: f32,
     pattern: f32,
     foam: f32,
+    veil: f32,
     ripple: vec2<f32>,
     detail: vec2<f32>,
     slope: vec2<f32>,

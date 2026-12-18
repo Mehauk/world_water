@@ -5,7 +5,6 @@ import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main
 import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
 import bevy_pbr::render::view_transformations::{depth_ndc_to_view_z, frag_coord_to_uv};
 import bevy_pbr::prepass::utils::prepass_depth;
-import bevy_shader_kit::shaders::math::falloff::view_distance_fade;
 import bevy_shader_kit::shaders::math::normal::tilt_normal;
 import bevy_shader_kit::shaders::sdf::volume::volume_sample_world;
 import package::shaders::water::body::{body_sdf, body_volume};
@@ -17,8 +16,9 @@ import package::shaders::water::detail::{detail, detail_foam, detail_slope};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
+import package::shaders::water::foam_advect::advected_foam_at;
 import package::shaders::water::foam::{
-    apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
+    apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_lace, foam_normal_bump, foam_surface_mask, foam_subsurface, foam_sun_shade, foam_veil_mix, foam_veil_tint, river_edge_mask, sea_foam_flow, shore_edge_mask, shore_foam_lip,
 };
 import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
@@ -27,7 +27,6 @@ import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at
 import package::shaders::water::types::{WaterContext, water};
 import package::shaders::water::wake::wake_effects;
 
-const WATER_VIEW_FADE_RANGE: f32 = 60.0;
 const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
 const WATER_CONE_RIM_GAIN: f32 = 1.0;
@@ -65,7 +64,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             discard;
         }
     }
-    ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);
 
     var geo_depth: f32 = water.optics.max_depth;
     var edge_fade: f32 = flood_fade(flood);
@@ -185,6 +183,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     ctx.blend = 0.0;
     ctx.tint = 0.0;
     ctx.foam = 0.0;
+    ctx.veil = 0.0;
     var dye_veil: vec3<f32> = vec3<f32>(1.0);
     var caustic_veil: vec3<f32> = vec3<f32>(0.0);
     @if(WATER_DYE || WATER_CAUSTICS) {
@@ -203,44 +202,60 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
 
     @if(WATER_FOAM) {
+        let foam_flow = sea_foam_flow(detail.drift);
+        let pixel_footprint = max(length(fwidth(ctx.p.xz)), 0.01);
         var shore_edge = shore_edge_mask(vertical_depth, water.foam_width);
         @if(WATER_COAST) {
             shore_edge = shore_edge * shore_foam_lip(vertical_depth);
         }
-        ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));
-        @if(WATER_FFT) {
-            ctx.edge = max(ctx.edge, ctx.fft_foam);
-        }
-        ctx.edge = max(ctx.edge, wake.w);
+        ctx.shore_edge = shore_edge;
+        ctx.crest_edge = ripple_foam_edge(length(ctx.ripple), water.ripple_foam);
         @if(WATER_DETAIL) {
-            ctx.edge = max(ctx.edge, detail_foam(ctx.detail));
+            ctx.crest_edge = max(ctx.crest_edge, detail_foam(ctx.detail));
         }
-        ctx.edge = max(ctx.edge, crest_foam(swell_tilt));
+        ctx.crest_edge = max(ctx.crest_edge, crest_foam(swell_tilt));
+        @if(WATER_FFT) {
+            ctx.crest_edge = max(ctx.crest_edge, ctx.fft_foam);
+        }
+        ctx.obstacle_edge = wake.w;
         @if(WATER_BODY_FOAM) {
-            ctx.edge = max(ctx.edge, body_contact_mask(body_distance));
+            ctx.obstacle_edge = max(ctx.obstacle_edge, body_contact_mask(body_distance));
+        }
+        ctx.river_edge = 0.0;
+        if (!ocean_body) {
+            ctx.river_edge = river_edge_mask(length(foam_flow));
+        }
+        ctx.advected_foam = 0.0;
+        var advected_aeration: f32 = 0.0;
+        @if(WATER_FOAM_ADVECT) {
+            let advected = advected_foam_at(ctx.p.xz);
+            ctx.advected_foam = advected.x;
+            advected_aeration = advected.y;
         }
         ctx.pattern = 0.0;
-        if (ctx.view_fade > 0.0) {
-            var lace = ctx.edge > 0.0;
-            @if(WATER_COAST) {
-                lace = lace || open_coast;
-            }
-            if (lace) {
-                ctx.pattern = foam_web(ctx.p.xz, water.time);
-            }
+        var foam_any = ctx.shore_edge > 0.0 || ctx.crest_edge > 0.0 || ctx.river_edge > 0.0 || ctx.obstacle_edge > 0.0 || ctx.advected_foam > 0.0;
+        @if(WATER_COAST) {
+            foam_any = foam_any || open_coast;
+        }
+        if (foam_any) {
+            ctx.pattern = foam_lace(ctx.p.xz, foam_flow, water.time, pixel_footprint);
         }
         @if(WATER_COAST) {
             if (open_coast) {
-                ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern));
-                ctx.edge = max(ctx.edge, coast_cliff_foam(coast_lap, ctx.p.xz));
+                ctx.shore_edge = max(ctx.shore_edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern));
+                ctx.shore_edge = max(ctx.shore_edge, coast_cliff_foam(coast_lap, ctx.p.xz));
             }
         }
-        ctx.edge = ctx.edge * edge_fade;
-        ctx.foam = foam_noise_mask(ctx.edge, ctx.pattern, water.foam_strength, ctx.view_fade);
+        let foam_edge = clamp(max(max(ctx.shore_edge, ctx.crest_edge), max(ctx.river_edge, max(ctx.obstacle_edge, ctx.advected_foam))), 0.0, 1.0) * edge_fade;
+        ctx.foam = foam_surface_mask(foam_edge, ctx.pattern, water.foam_strength);
+        ctx.veil = foam_subsurface(ctx.p.xz, foam_flow, water.time) * foam_edge;
+        ctx.veil = clamp(max(ctx.veil, advected_aeration), 0.0, 1.0);
         if (!front) {
             ctx.foam = ctx.foam * WATER_BACKFACE_FOAM;
+            ctx.veil = ctx.veil * WATER_BACKFACE_FOAM;
         }
         if (ctx.foam > 0.0) {
+            pbr_input.N = tilt_normal(pbr_input.N, foam_normal_bump(ctx.p.xz, foam_flow, water.time) * ctx.foam);
             pbr_input.material.perceptual_roughness = apply_foam_roughness(pbr_input.material.perceptual_roughness, ctx.foam);
         }
     }
@@ -303,6 +318,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
     }
 
+    @if(WATER_FOAM) {
+        if (front && ctx.veil > 0.0) {
+            under_term = mix(under_term, foam_veil_tint(ctx.veil), foam_veil_mix(ctx.veil));
+        }
+    }
+
     if (front) {
         let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);
         var mirror = sky * WATER_SKY_GAIN;
@@ -317,7 +338,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
 
     @if(WATER_FOAM) {
-        var foam_tint = foam_surface_tint(pbr_input.N);
+        var foam_tint = foam_sun_shade(pbr_input.N, water.optics);
         if (!front) {
             foam_tint = water.optics.ambient_illuminance + water.optics.sun_illuminance * 0.5;
         }
