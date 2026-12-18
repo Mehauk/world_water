@@ -3,6 +3,7 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 
 use crate::SeaBed;
+use crate::ocean::coast_bake::{CoastalField, coast_swash_baked_at};
 use crate::ocean::fft::{
     FftBandConfig, FftBakeReceiver, FftSwellField, FftWaterTextures, fft_derivatives_image,
     fft_displacement_image,
@@ -13,6 +14,7 @@ use crate::render::{
 };
 use bevy_shader_kit::lerp;
 
+pub mod coast_bake;
 pub mod fft;
 pub mod forcing;
 pub mod gpu_fft;
@@ -218,13 +220,24 @@ impl SeaState {
             feather_depth: self.feather_depth,
             foam_bands: COAST_FOAM_BANDS,
             lap_scale: COAST_LAP_SCALE,
-            pad0: 0.0,
+            baked: 0.0,
             swell_dir: self.effective_swells().dominant_direction(),
         }
     }
 
     pub fn shore_surface_height_at(&self, bed: &dyn SeaBed, x: f32, z: f32, time: f32) -> f32 {
         self.surface_height_at(bed, x, z, time, true)
+    }
+
+    pub fn shore_surface_height_at_baked(
+        &self,
+        bed: &dyn SeaBed,
+        coastal: &CoastalField,
+        x: f32,
+        z: f32,
+        time: f32,
+    ) -> f32 {
+        self.surface_height_at_coastal(bed, Some(coastal), x, z, time, true)
     }
 
     pub fn puddle_surface_height_at(&self, bed: &dyn SeaBed, x: f32, z: f32, time: f32) -> f32 {
@@ -234,6 +247,18 @@ impl SeaState {
     fn surface_height_at(
         &self,
         bed: &dyn SeaBed,
+        x: f32,
+        z: f32,
+        time: f32,
+        open_water: bool,
+    ) -> f32 {
+        self.surface_height_at_coastal(bed, None, x, z, time, open_water)
+    }
+
+    fn surface_height_at_coastal(
+        &self,
+        bed: &dyn SeaBed,
+        coastal_field: Option<&CoastalField>,
         x: f32,
         z: f32,
         time: f32,
@@ -252,7 +277,12 @@ impl SeaState {
             swell * shore_vert_damp(rest_depth)
         };
         let swash = if coastal {
-            self.swash_height_at(bed, x, z, time)
+            match coastal_field {
+                Some(field) => {
+                    coast_swash_baked_at(field, bed, self.sea_level, &coast, x, z, time)
+                }
+                None => self.swash_height_at(bed, x, z, time),
+            }
         } else {
             0.0
         };

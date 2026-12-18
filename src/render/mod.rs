@@ -59,6 +59,7 @@ pub const COAST_GRAVITY: f32 = 9.81;
 pub const COAST_BREAK_DEPTH: f32 = 1.5;
 pub const COAST_CREST_SKEW: f32 = 0.35;
 pub const COAST_SHOAL_FLOOR: f32 = 0.05;
+pub const COAST_CLAPOTIS_GAIN: f32 = 0.7;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
@@ -312,7 +313,7 @@ pub struct WaterCoast {
     pub feather_depth: f32,
     pub foam_bands: f32,
     pub lap_scale: f32,
-    pub pad0: f32,
+    pub baked: f32,
     pub swell_dir: Vec2,
 }
 
@@ -326,7 +327,7 @@ impl Default for WaterCoast {
             feather_depth: 0.6,
             foam_bands: 0.8,
             lap_scale: 0.18,
-            pad0: 0.0,
+            baked: 0.0,
             swell_dir: Vec2::Y,
         }
     }
@@ -651,6 +652,10 @@ pub struct WaterMaterialExt {
     pub wakes: WakeSet,
     #[uniform(120)]
     pub coast_settings: WaterCoast,
+    #[uniform(124)]
+    pub coastal_field: WorldField,
+    #[texture(125, sample_type = "float", filterable = false)]
+    pub coastal_map: Handle<Image>,
     #[uniform(126)]
     pub foam_field: WorldField,
     #[texture(127, sample_type = "float", filterable = false)]
@@ -692,6 +697,8 @@ impl Default for WaterMaterialExt {
             dynamic_params: default(),
             wakes: default(),
             coast_settings: default(),
+            coastal_field: default(),
+            coastal_map: default(),
             foam_field: default(),
             foam_map: default(),
             foam: true,
@@ -1639,6 +1646,7 @@ mod tests {
             "feather_depth",
             "foam_bands",
             "lap_scale",
+            "baked",
             "swell_dir",
         ] {
             assert!(
@@ -1647,6 +1655,8 @@ mod tests {
             );
         }
         assert!(source.contains("@binding(120)"));
+        assert!(source.contains("@binding(124)"));
+        assert!(source.contains("@binding(125)"));
     }
 
     #[test]

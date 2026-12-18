@@ -5,6 +5,9 @@ use bevy::prelude::*;
 use bevy::render::mesh::Indices;
 
 use crate::bodies::bake::BakedWaterField;
+use crate::ocean::coast_bake::{
+    CLIFF_SPRAY_MIN_CLIFF, CLIFF_SPRAY_MIN_IMPACT, CLIFF_SPRAY_REACH, CoastalField,
+};
 use crate::ocean::quality::WaterQualityConfig;
 
 pub const SPRAY_MAX: usize = 512;
@@ -15,7 +18,9 @@ const SPRAY_LIFE: f32 = 1.1;
 const MIST_LIFE: f32 = 2.6;
 const EMIT_PER_SECOND: f32 = 120.0;
 const EMITTER_STRENGTH_FLOOR: f32 = 0.25;
-const EMITTER_MAX: usize = 16;
+const EMITTER_MAX: usize = 32;
+const CLIFF_EMITTER_MAX: usize = 12;
+const CLIFF_EMITTER_STRIDE: usize = 4;
 const SPRAY_SPEED: f32 = 4.5;
 const MIST_SPEED: f32 = 0.7;
 const MIST_ALPHA: f32 = 0.25;
@@ -106,29 +111,71 @@ fn init_spray_entity(
 
 fn derive_spray_emitters(
     baked: Option<Res<BakedWaterField>>,
+    coastal: Option<Res<CoastalField>>,
     mut emitters: ResMut<SprayEmitters>,
 ) {
-    let Some(field) = baked else {
+    if baked.is_none() && coastal.is_none() {
         return;
-    };
-    if !field.is_changed() {
+    }
+    let baked_changed = baked.as_ref().is_some_and(|field| field.is_changed());
+    let coastal_changed = coastal.as_ref().is_some_and(|field| field.is_changed());
+    if !baked_changed && !coastal_changed {
         return;
     }
     let mut points: Vec<SprayEmitter> = Vec::new();
-    for y in 0..field.spec.resolution {
-        for x in 0..field.spec.resolution {
-            let i = field.index(x, y);
-            if field.plunge[i] > EMITTER_STRENGTH_FLOOR {
-                points.push(SprayEmitter {
-                    position: field.spec.cell_center(x, y).extend(field.height[i]),
-                    strength: field.plunge[i],
-                });
+    if let Some(field) = baked.as_deref() {
+        for y in 0..field.spec.resolution {
+            for x in 0..field.spec.resolution {
+                let i = field.index(x, y);
+                if field.plunge[i] > EMITTER_STRENGTH_FLOOR {
+                    points.push(SprayEmitter {
+                        position: field.spec.cell_center(x, y).extend(field.height[i]),
+                        strength: field.plunge[i],
+                    });
+                }
             }
         }
+    }
+    if let Some(field) = coastal.as_deref() {
+        points.extend(cliff_spray_points(field));
     }
     points.sort_by(|a, b| b.strength.total_cmp(&a.strength));
     points.truncate(EMITTER_MAX);
     emitters.points = points;
+}
+
+fn cliff_spray_points(coastal: &CoastalField) -> Vec<SprayEmitter> {
+    let grid = &coastal.0;
+    let side = grid.spec.resolution.x.min(grid.spec.resolution.y) as usize;
+    let stride = CLIFF_EMITTER_STRIDE.max(side / 64);
+    let swell = grid.swell_dir.try_normalize().unwrap_or(Vec2::Y);
+    let mut points = Vec::new();
+    for row in (0..side).step_by(stride) {
+        for column in (0..side).step_by(stride) {
+            let i = row * side + column;
+            if grid.cliff[i] < CLIFF_SPRAY_MIN_CLIFF {
+                continue;
+            }
+            if grid.sdf[i] <= 0.0 || grid.sdf[i] > CLIFF_SPRAY_REACH {
+                continue;
+            }
+            let impact = grid.exposure[i]
+                * grid.cliff[i]
+                * swell.dot(-grid.normal[i]).clamp(0.1, 1.0);
+            if impact < CLIFF_SPRAY_MIN_IMPACT {
+                continue;
+            }
+            let at = grid.spec.bounds_min
+                + (Vec2::new(column as f32, row as f32) + Vec2::splat(0.5)) * grid.spec.cell;
+            points.push(SprayEmitter {
+                position: at.extend(grid.sea_level),
+                strength: impact,
+            });
+        }
+    }
+    points.sort_by(|a, b| b.strength.total_cmp(&a.strength));
+    points.truncate(CLIFF_EMITTER_MAX);
+    points
 }
 
 fn advance_spray(
@@ -236,7 +283,10 @@ mod tests {
 
     use bevy::ecs::system::RunSystemOnce;
     use bevy::time::TimeUpdateStrategy;
+    use bevy_shader_kit::WorldGridSpec;
     use bevy_splines::{SplineChannel, SplineSpec};
+
+    use crate::ocean::coast_bake::CoastalGrid;
 
     use super::*;
 
@@ -269,14 +319,65 @@ mod tests {
             .insert_resource(field);
         app.world_mut()
             .run_system_once(
-                |baked: Option<Res<BakedWaterField>>, mut emitters: ResMut<SprayEmitters>| {
-                    derive_spray_emitters(baked, emitters)
+                |baked: Option<Res<BakedWaterField>>,
+                 coastal: Option<Res<CoastalField>>,
+                 emitters: ResMut<SprayEmitters>| {
+                    derive_spray_emitters(baked, coastal, emitters)
                 },
             )
             .unwrap();
         let emitters = app.world().resource::<SprayEmitters>();
         assert!(!emitters.points.is_empty(), "the plunge foot must emit spray");
         assert!(emitters.points.len() <= EMITTER_MAX);
+    }
+
+    fn sheer_cliff_field() -> CoastalField {
+        let side = 64usize;
+        let spec = WorldGridSpec::new(UVec2::splat(side as u32), Vec2::ZERO, Vec2::splat(256.0));
+        let count = side * side;
+        let mut sdf = vec![-1.0f32; count];
+        let mut cliff = vec![0.0f32; count];
+        let mut normal = vec![Vec2::ZERO; count];
+        let mut exposure = vec![0.0f32; count];
+        for row in 0..side {
+            for column in 33..side {
+                let i = row * side + column;
+                sdf[i] = 2.0;
+                cliff[i] = 1.0;
+                normal[i] = Vec2::X;
+                exposure[i] = 1.0;
+            }
+        }
+        CoastalField(std::sync::Arc::new(CoastalGrid {
+            spec,
+            sea_level: 0.0,
+            swell_dir: Vec2::NEG_X,
+            sdf,
+            cliff,
+            normal,
+            exposure,
+        }))
+    }
+
+    #[test]
+    fn a_sheer_cliff_line_becomes_spray_emitters() {
+        let points = cliff_spray_points(&sheer_cliff_field());
+        assert!(!points.is_empty(), "an exposed sheer cliff must emit spray");
+        assert!(points.len() <= CLIFF_EMITTER_MAX);
+        assert!(
+            points.iter().all(|p| p.strength > CLIFF_SPRAY_MIN_IMPACT && p.position.x > 132.0),
+            "emitters must sit at the seaward foot of the cliff"
+        );
+    }
+
+    #[test]
+    fn a_sheltered_cliff_stays_dry() {
+        let mut field = sheer_cliff_field();
+        let grid = std::sync::Arc::make_mut(&mut field.0);
+        for value in &mut grid.exposure {
+            *value = 0.15;
+        }
+        assert!(cliff_spray_points(&field).is_empty());
     }
 
     #[test]

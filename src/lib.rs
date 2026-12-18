@@ -23,6 +23,10 @@ pub use bodies::{
     BodyOverrideChannels, LocalReflectionSphere, MAX_WATER_BODY_MATERIALS, OceanExclusionZone,
     WaterBodies, WaterBody, WaterBodyId, WaterBodyKind, WaterBodyMaterial, WaveSpectrumWeights,
 };
+pub use ocean::coast_bake::{
+    CoastSample, CoastalField, CoastalGrid, bake_coastal_field, coast_swash_baked_at,
+    coastal_rebake_needed,
+};
 pub use ocean::fft::*;
 pub use ocean::forcing::{SurfaceForcing, gerstner_steepness_sum, gerstner_wave};
 pub use ocean::hex_tiling::*;

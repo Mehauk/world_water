@@ -378,7 +378,7 @@ fn signed_distance(wet: &[bool], resolution: u32, texel: Vec2) -> Vec<f32> {
         .collect()
 }
 
-fn distance_transform(mask: &[bool], n: usize, texel: Vec2) -> Vec<f32> {
+pub(crate) fn distance_transform(mask: &[bool], n: usize, texel: Vec2) -> Vec<f32> {
     let diagonal = texel.x.hypot(texel.y);
     let mut dist = vec![f32::MAX / 4.0; n * n];
     for i in 0..n * n {

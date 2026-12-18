@@ -1,3 +1,4 @@
+import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_rgba};
 import bevy_shader_kit::shaders::noise::value2d::value_noise_2d;
 import package::shaders::water::terrain::terrain_gradient_at;
 import package::shaders::water::terrain::terrain_height_at;
@@ -26,6 +27,9 @@ const COAST_CLAPOTIS_CHURN: f32 = 1.5;
 const COAST_CLIFF_FOAM_SCALE: f32 = 0.6;
 const COAST_CLIFF_FOAM_FLOOR: f32 = 0.25;
 const COAST_CLIFF_FOAM_GAIN: f32 = 2.6;
+const COAST_CLIFF_REACH: f32 = 16.0;
+const COAST_CLAPOTIS_DECAY: f32 = 14.0;
+const COAST_REFRACT_RANGE: f32 = 40.0;
 
 struct WaterCoast {
     swash_amplitude: f32,
@@ -35,12 +39,18 @@ struct WaterCoast {
     feather_depth: f32,
     foam_bands: f32,
     lap_scale: f32,
-    pad0: f32,
+    baked: f32,
     swell_dir: vec2<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(120)
 var<uniform> coast: WaterCoast;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(124)
+var<uniform> coastal_field: WorldField;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(125)
+var coastal_map: texture_2d<f32>;
 
 struct CoastWave {
     slope: vec2<f32>,
@@ -172,7 +182,7 @@ fn coast_break_skew(rest_depth: f32) -> f32 {
     return COAST_CREST_SKEW * (1.0 - smoothstep(0.0, COAST_BREAK_DEPTH, rest_depth));
 }
 
-fn coast_wave(world_xz: vec2<f32>, time: f32, rest_depth: f32) -> CoastWave {
+fn coast_wave_legacy(world_xz: vec2<f32>, time: f32, rest_depth: f32) -> CoastWave {
     let grad = terrain_gradient_at(world_xz);
     let rise = max(length(grad), COAST_SLOPE_FLOOR);
     let slope = min(rise, COAST_SLOPE_CEILING);
@@ -192,6 +202,41 @@ fn coast_wave(world_xz: vec2<f32>, time: f32, rest_depth: f32) -> CoastWave {
     let lap_slope = coast.swash_amplitude * band * coast_crest_slope(phase, skew) * dphase;
     let wave_slope = lap_slope + swell_surge * clap.xz;
     return CoastWave(wave_slope, band, phase, skew, seaward, cliff, impact, clap.y);
+}
+
+fn coast_wave_baked(world_xz: vec2<f32>, time: f32, rest_depth: f32) -> CoastWave {
+    let packed = field2d_sample_rgba(coastal_map, coastal_field, world_xz);
+    let sdf = packed.x;
+    let cliff = packed.y * exp(-max(sdf, 0.0) / COAST_CLIFF_REACH);
+    let normal = vec2<f32>(cos(packed.z), sin(packed.z));
+    let exposure = packed.w;
+    let depth = max(water.water_height - terrain_height_at(world_xz), 0.0);
+    let slope = min(max(depth / max(sdf, 0.5), COAST_SLOPE_FLOOR), COAST_SLOPE_CEILING);
+    var travel = mix(coast.swell_dir, -normal, 1.0 - smoothstep(0.0, COAST_REFRACT_RANGE, sdf));
+    if (length(travel) < 0.001) {
+        travel = coast.swell_dir;
+    }
+    travel = normalize(travel);
+    let wobble_arg = dot(world_xz, COAST_WOBBLE) + time * 0.13;
+    let phase = coast_shoal_phase(depth, slope) + coast_omega() * time + 0.4 * sin(wobble_arg);
+    let band = coast_lap_band(rest_depth) * (1.0 - cliff);
+    let skew = coast_break_skew(rest_depth);
+    let dphase = coast_wavenumber(depth) * travel + COAST_WOBBLE * 0.4 * cos(wobble_arg);
+    let impact = exposure * cliff * clamp(dot(coast.swell_dir, -normal), 0.1, 1.0);
+    let decay = exp(-max(sdf, 0.0) / COAST_CLAPOTIS_DECAY);
+    let reflected = reflect(coast.swell_dir, normal);
+    let clap = (coast_clapotis(world_xz, time, depth, travel) + coast_clapotis(world_xz, time, depth, reflected)) * decay;
+    let surge = COAST_CLAPOTIS_GAIN * coast.swash_amplitude * impact;
+    let lap_slope = coast.swash_amplitude * exposure * band * coast_crest_slope(phase, skew) * dphase;
+    let wave_slope = lap_slope + surge * clap.xz;
+    return CoastWave(wave_slope, band, phase, skew, travel, cliff, impact, clap.y);
+}
+
+fn coast_wave(world_xz: vec2<f32>, time: f32, rest_depth: f32) -> CoastWave {
+    if (coast.baked > 0.5) {
+        return coast_wave_baked(world_xz, time, rest_depth);
+    }
+    return coast_wave_legacy(world_xz, time, rest_depth);
 }
 
 fn coast_swash(wave: CoastWave) -> f32 {

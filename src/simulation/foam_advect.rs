@@ -498,7 +498,7 @@ mod tests {
              state: Res<FoamGridState>,
              inputs: Res<FoamSimInputs>,
              surface: Option<Res<WaterSurface>>,
-             mut materials: ResMut<Assets<WaterMaterial>>| {
+              materials: ResMut<Assets<WaterMaterial>>| {
                 sync_foam_materials(assets, state, inputs, surface, materials)
             },
         )
