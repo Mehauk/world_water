@@ -10,7 +10,9 @@ import bevy_shader_kit::shaders::math::normal::tilt_normal;
 import bevy_shader_kit::shaders::sdf::volume::volume_sample_world;
 import package::shaders::water::body::{body_sdf, body_volume};
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
-import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_wave};
+import package::shaders::water::coast::{
+    coast, coast_cliff_foam, coast_no_wave, coast_surf_foam, coast_wave,
+};
 import package::shaders::water::detail::{detail, detail_foam, detail_slope};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
@@ -34,6 +36,8 @@ const WATER_SKY_GAIN: f32 = 1.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 const WATER_SSS_GAIN: f32 = 0.5;
 const FRONT_NORMAL_MIN_FACING: f32 = 0.02;
+const BED_DEPTH_NDC_SKY: f32 = 1.0e-5;
+const WATER_MIRROR_SSR_FLOOR: f32 = 0.01;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -65,7 +69,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     var geo_depth: f32 = water.optics.max_depth;
     var edge_fade: f32 = flood_fade(flood);
-    var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0);
+    var coast_lap = coast_no_wave();
     var coast_feather: f32 = coast.feather_depth;
     @if(WATER_COAST) {
         let coast_ground = terrain_height_at(ctx.p.xz);
@@ -140,7 +144,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             behind_view_z = depth_ndc_to_view_z(bed_ndc);
         }
         bed_uv = frag_coord_to_uv(probe.xy);
-        bed_world = bed_world_position(probe, bed_ndc);
+        if (bed_ndc <= BED_DEPTH_NDC_SKY) {
+            bed_world = ctx.p + normalize(ctx.p - view.world_position) * water.optics.max_depth;
+        } else {
+            bed_world = bed_world_position(probe, bed_ndc);
+        }
         optical_depth = clamp(distance(ctx.p, bed_world), 0.0, water.optics.max_depth);
         vertical_depth = clamp(min(ctx.p.y - bed_world.y, geo_depth), 0.0, water.optics.max_depth);
         ctx.depth = select(max(-surface_view_z, 0.0), optical_depth, front);
@@ -211,10 +219,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         @if(WATER_BODY_FOAM) {
             ctx.edge = max(ctx.edge, body_contact_mask(body_distance));
         }
-        ctx.pattern = foam_web(ctx.p.xz, water.time);
+        ctx.pattern = 0.0;
+        if (ctx.view_fade > 0.0) {
+            var lace = ctx.edge > 0.0;
+            @if(WATER_COAST) {
+                lace = lace || open_coast;
+            }
+            if (lace) {
+                ctx.pattern = foam_web(ctx.p.xz, water.time);
+            }
+        }
         @if(WATER_COAST) {
             if (open_coast) {
                 ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern));
+                ctx.edge = max(ctx.edge, coast_cliff_foam(coast_lap, ctx.p.xz));
             }
         }
         ctx.edge = ctx.edge * edge_fade;
@@ -288,11 +306,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     if (front) {
         let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);
         var mirror = sky * WATER_SKY_GAIN;
-        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {
-            let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);
-            mirror = mix(mirror, ssr.rgb, ssr.a);
-        }
         let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);
+        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {
+            if (mirror_weight > WATER_MIRROR_SSR_FLOOR) {
+                let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);
+                mirror = mix(mirror, ssr.rgb, ssr.a);
+            }
+        }
         out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);
     }
 

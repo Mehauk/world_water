@@ -163,6 +163,8 @@ const SSR_MAX_DISTANCE: f32 = 60.0;
 const SSR_THICKNESS: f32 = 0.45;
 const SSR_EDGE_FADE: f32 = 0.05;
 const SSR_REFINE_STEPS: u32 = 4u;
+const SSR_MAX_DOWNWARD_SLOPE: f32 = 0.05;
+const SSR_HIT_BELOW_TOLERANCE: f32 = 0.05;
 
 fn ssr_jitter(frag: vec2<f32>) -> f32 {
     let seed = fract(dot(frag, vec2<f32>(51.0, 73.0)));
@@ -192,7 +194,11 @@ fn ssr_reflection(
     if (steps <= 0.0) {
         return vec4<f32>(0.0);
     }
-    let ray = normalize(direction_world_to_view(reflect(-view_dir, normal)));
+    let ray_world = reflect(-view_dir, normal);
+    if (ray_world.y < -SSR_MAX_DOWNWARD_SLOPE) {
+        return vec4<f32>(0.0);
+    }
+    let ray = normalize(direction_world_to_view(ray_world));
     if (ray.z >= 0.0) {
         return vec4<f32>(0.0);
     }
@@ -231,6 +237,10 @@ fn ssr_reflection(
         }
     }
     if (hit_uv.x < 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let hit_world = (view.world_from_view * vec4<f32>(start + ray * hit_t, 1.0)).xyz;
+    if (hit_world.y < world_pos.y - SSR_HIT_BELOW_TOLERANCE) {
         return vec4<f32>(0.0);
     }
     let edge = smoothstep(0.0, SSR_EDGE_FADE, hit_uv.x) * smoothstep(0.0, SSR_EDGE_FADE, 1.0 - hit_uv.x)

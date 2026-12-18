@@ -41,7 +41,8 @@ pub use render::mesh::{Sea, SeaRing};
 pub use render::prepass::*;
 pub use render::surface_prepass::{WaterPrepassMirror, WaterPrepassView, WaterSurfacePrepassPlugin};
 pub use render::{
-    COAST_LAP_DEPTH, COAST_SHORE_ZONE, COAST_SLOPE_CEILING, COAST_SLOPE_FLOOR, COAST_WOBBLE, FftWaterParams,
+    COAST_BREAK_DEPTH, COAST_CREST_SKEW, COAST_GRAVITY, COAST_LAP_DEPTH, COAST_SHOAL_FLOOR,
+    COAST_SHORE_ZONE, COAST_SLOPE_CEILING, COAST_SLOPE_FLOOR, COAST_WOBBLE, FftWaterParams,
     KELVIN_SLOPE, MAX_RIPPLES, MAX_SWELLS, MAX_WAKES, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD,
     MAX_WAKE_SURGES, MENISCUS_BAND_SCALE, MIN_MENISCUS_BAND, RippleSet, RippleWave, SHOAL_DEPTH, SwellSet,
     SwellWave, UnderwaterPostProcess, WakeHead, WakeNode, WakeSet, WakeSurge, WaterCaustics,

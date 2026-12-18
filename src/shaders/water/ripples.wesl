@@ -48,6 +48,11 @@ fn ripple_point_slope(
 }
 
 fn ripple_wave_slope(wave: RippleWave, p: vec2<f32>, time: f32) -> vec2<f32> {
+    let reach = wave.radius + wave.speed * (time - wave.birth) + length(wave.delta);
+    let offset = p - wave.origin;
+    if (reach <= 0.0 || dot(offset, offset) > reach * reach) {
+        return vec2<f32>(0.0);
+    }
     let steps = clamp(i32(length(wave.delta) * 3.0), 1, 4);
     var slope = vec2<f32>(0.0);
     for (var i: i32 = 0; i < steps; i = i + 1) {

@@ -33,10 +33,11 @@ fn bed_world_position(probe: vec4<f32>, bed_depth_ndc: f32) -> vec3<f32> {
 }
 
 @if(VIEW_TRANSMISSION_TEXTURE) {
+const REFRACT_INSET: vec2<f32> = vec2<f32>(0.001);
 fn refracted_scene(uv: vec2<f32>, disp: vec2<f32>) -> vec3<f32> {
-    let r = textureSampleLevel(view_transmission_texture, view_transmission_sampler, uv + disp * DISPERSION_RED, 0.0).r;
-    let g = textureSampleLevel(view_transmission_texture, view_transmission_sampler, uv + disp, 0.0).g;
-    let b = textureSampleLevel(view_transmission_texture, view_transmission_sampler, uv + disp * DISPERSION_BLUE, 0.0).b;
+    let r = textureSampleLevel(view_transmission_texture, view_transmission_sampler, clamp(uv + disp * DISPERSION_RED, REFRACT_INSET, 1.0 - REFRACT_INSET), 0.0).r;
+    let g = textureSampleLevel(view_transmission_texture, view_transmission_sampler, clamp(uv + disp, REFRACT_INSET, 1.0 - REFRACT_INSET), 0.0).g;
+    let b = textureSampleLevel(view_transmission_texture, view_transmission_sampler, clamp(uv + disp * DISPERSION_BLUE, REFRACT_INSET, 1.0 - REFRACT_INSET), 0.0).b;
     return vec3<f32>(r, g, b);
 }
 }

@@ -54,6 +54,10 @@ pub const COAST_LAP_DEPTH: f32 = 0.35;
 pub const COAST_SLOPE_FLOOR: f32 = 0.08;
 pub const COAST_SLOPE_CEILING: f32 = 1.0;
 pub const COAST_WOBBLE: Vec2 = Vec2::new(0.31, 0.47);
+pub const COAST_GRAVITY: f32 = 9.81;
+pub const COAST_BREAK_DEPTH: f32 = 1.5;
+pub const COAST_CREST_SKEW: f32 = 0.35;
+pub const COAST_SHOAL_FLOOR: f32 = 0.05;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
@@ -300,6 +304,7 @@ pub struct WaterCoast {
     pub foam_bands: f32,
     pub lap_scale: f32,
     pub pad0: f32,
+    pub swell_dir: Vec2,
 }
 
 impl Default for WaterCoast {
@@ -313,6 +318,7 @@ impl Default for WaterCoast {
             foam_bands: 0.8,
             lap_scale: 0.18,
             pad0: 0.0,
+            swell_dir: Vec2::Y,
         }
     }
 }
@@ -320,6 +326,50 @@ impl Default for WaterCoast {
 impl WaterCoast {
     pub fn reach(&self) -> f32 {
         self.swash_reach.max(0.05)
+    }
+
+    pub fn wavelength(&self) -> f32 {
+        self.swash_wavelength.max(0.5)
+    }
+
+    pub fn cutoff_depth(&self) -> f32 {
+        self.wavelength() / TAU
+    }
+
+    pub fn wavenumber0(&self) -> f32 {
+        TAU / self.wavelength()
+    }
+
+    pub fn omega(&self) -> f32 {
+        self.wavenumber0() * self.swash_speed.max(0.01)
+    }
+
+    pub fn phase_speed(&self, depth: f32) -> f32 {
+        (COAST_GRAVITY * depth.clamp(0.0, self.cutoff_depth())).sqrt()
+    }
+
+    pub fn wavenumber(&self, depth: f32) -> f32 {
+        let shoaled = depth.clamp(0.0, self.cutoff_depth());
+        self.wavenumber0() * (self.cutoff_depth() / shoaled.max(COAST_SHOAL_FLOOR)).sqrt()
+    }
+
+    pub fn shoal_phase(&self, depth: f32, slope: f32) -> f32 {
+        let cutoff = self.cutoff_depth();
+        let shoaled = depth.clamp(0.0, cutoff);
+        let deep = (depth - cutoff).max(0.0);
+        self.wavenumber0() * (2.0 * (cutoff * shoaled).sqrt() + deep) / slope
+    }
+
+    pub fn break_skew(&self, rest_depth: f32) -> f32 {
+        COAST_CREST_SKEW * (1.0 - smoothstep(0.0, COAST_BREAK_DEPTH, rest_depth))
+    }
+
+    pub fn crest(&self, phase: f32, skew: f32) -> f32 {
+        phase.sin() + skew * (2.0 * phase).sin()
+    }
+
+    pub fn crest_slope(&self, phase: f32, skew: f32) -> f32 {
+        phase.cos() + 2.0 * skew * (2.0 * phase).cos()
     }
 
     pub fn vert_damp(&self, rest_depth: f32) -> f32 {
@@ -335,7 +385,8 @@ impl WaterCoast {
     }
 
     pub fn swash_at(&self, rest_depth: f32, phase: f32) -> f32 {
-        self.swash_amplitude * self.lap_band(rest_depth) * phase.sin()
+        let skew = self.break_skew(rest_depth);
+        self.swash_amplitude * self.lap_band(rest_depth) * self.crest(phase, skew)
     }
 }
 
@@ -422,6 +473,17 @@ pub struct SwellSet {
 }
 
 impl SwellSet {
+    pub fn dominant_direction(&self) -> Vec2 {
+        let mut heading = Vec2::ZERO;
+        for wave in self.waves.iter().take(self.count as usize) {
+            heading += wave.direction * wave.amplitude;
+        }
+        if heading.length_squared() < 1.0e-8 {
+            return Vec2::Y;
+        }
+        heading.normalize()
+    }
+
     pub fn amplitude_span(&self) -> f32 {
         self.waves
             .iter()
@@ -775,7 +837,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::DepthSample,
-        default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        var probe = in.position;\n        @if(WATER_REFRACT) {\n            var refraction_strength: f32 = water.refraction * edge_fade;\n            @if(WATER_COAST) {\n                refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);\n            }\n            let disp = refracted_uv(ctx.slope, refraction_strength, surface_view_z);\n            bed_disp = uv_offset(disp);\n            probe = refracted_probe(in.position, disp);\n        }\n        var bed_ndc = prepass_depth(probe, 0u);\n        var behind_view_z = depth_ndc_to_view_z(bed_ndc);\n        if (surface_view_z < behind_view_z) {\n            probe = in.position;\n            bed_disp = vec2<f32>(0.0);\n            bed_ndc = prepass_depth(in.position, 0u);\n            behind_view_z = depth_ndc_to_view_z(bed_ndc);\n        }\n        bed_uv = frag_coord_to_uv(probe.xy);\n        bed_world = bed_world_position(probe, bed_ndc);\n        optical_depth = clamp(distance(ctx.p, bed_world), 0.0, water.optics.max_depth);\n        vertical_depth = clamp(min(ctx.p.y - bed_world.y, geo_depth), 0.0, water.optics.max_depth);\n        ctx.depth = select(max(-surface_view_z, 0.0), optical_depth, front);\n",
+        default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        var probe = in.position;\n        @if(WATER_REFRACT) {\n            var refraction_strength: f32 = water.refraction * edge_fade;\n            @if(WATER_COAST) {\n                refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);\n            }\n            let disp = refracted_uv(ctx.slope, refraction_strength, surface_view_z);\n            bed_disp = uv_offset(disp);\n            probe = refracted_probe(in.position, disp);\n        }\n        var bed_ndc = prepass_depth(probe, 0u);\n        var behind_view_z = depth_ndc_to_view_z(bed_ndc);\n        if (surface_view_z < behind_view_z) {\n            probe = in.position;\n            bed_disp = vec2<f32>(0.0);\n            bed_ndc = prepass_depth(in.position, 0u);\n            behind_view_z = depth_ndc_to_view_z(bed_ndc);\n        }\n        bed_uv = frag_coord_to_uv(probe.xy);\n        if (bed_ndc <= BED_DEPTH_NDC_SKY) {\n            bed_world = ctx.p + normalize(ctx.p - view.world_position) * water.optics.max_depth;\n        } else {\n            bed_world = bed_world_position(probe, bed_ndc);\n        }\n        optical_depth = clamp(distance(ctx.p, bed_world), 0.0, water.optics.max_depth);\n        vertical_depth = clamp(min(ctx.p.y - bed_world.y, geo_depth), 0.0, water.optics.max_depth);\n        ctx.depth = select(max(-surface_view_z, 0.0), optical_depth, front);\n",
         locator: None,
     },
     ShaderSlot {
@@ -815,7 +877,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::PostLighting,
-        default: "    if (front) {\n        let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);\n        var mirror = sky * WATER_SKY_GAIN;\n        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {\n            let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);\n            mirror = mix(mirror, ssr.rgb, ssr.a);\n        }\n        let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);\n        out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);\n    }\n",
+        default: "    if (front) {\n        let sky = sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);\n        var mirror = sky * WATER_SKY_GAIN;\n        let mirror_weight = sky_reflectance(pbr_input.N, pbr_input.V) * edge_fade * (1.0 - ctx.foam);\n        @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE) {\n            if (mirror_weight > WATER_MIRROR_SSR_FLOOR) {\n                let ssr = ssr_reflection(in.position, ctx.p, pbr_input.N, pbr_input.V, pbr_input.material.perceptual_roughness, water.ssr_steps);\n                mirror = mix(mirror, ssr.rgb, ssr.a);\n            }\n        }\n        out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);\n    }\n",
         locator: None,
     },
     ShaderSlot {
@@ -1502,7 +1564,7 @@ mod tests {
 
     #[test]
     fn coast_uniform_matches_the_shader_layout() {
-        assert_eq!(WaterCoast::min_size().get(), 32);
+        assert_eq!(WaterCoast::min_size().get(), 40);
         let source = include_str!("../shaders/water/coast.wesl");
         for field in [
             "swash_amplitude",
@@ -1512,6 +1574,7 @@ mod tests {
             "feather_depth",
             "foam_bands",
             "lap_scale",
+            "swell_dir",
         ] {
             assert!(
                 source.contains(&format!("{field}:")),
@@ -1519,6 +1582,57 @@ mod tests {
             );
         }
         assert!(source.contains("@binding(120)"));
+    }
+
+    #[test]
+    fn the_cliff_response_mirrors_its_rust_constants() {
+        let source = include_str!("../shaders/water/coast.wesl");
+        assert!(
+            source.contains("smoothstep(COAST_CLIFF_SLOPE_LOW, COAST_CLIFF_SLOPE_HIGH"),
+            "a face only counts as a cliff once it turns up past the beach's own slope"
+        );
+        assert!(
+            source.contains("mix(damp, 1.0 + COAST_CLIFF_SURGE * wave.impact, wave.cliff)"),
+            "a cliff must hand back the wave energy the beach would have damped"
+        );
+        assert!(
+            source.contains("coast.swell_dir - 2.0 * dot(coast.swell_dir, seaward) * seaward"),
+            "the clapotis rides the swell reflected off the cliff face"
+        );
+        assert!(
+            source.contains("coast_cliff_impact(cliff, landward)"),
+            "a swell strikes a face by travelling landward, never seaward"
+        );
+        assert!(
+            source.contains("const COAST_CLIFF_STENCIL: f32 = 2.5;"),
+            "a face must be felt a whole stencil away, not one terrain texel away"
+        );
+        assert!(
+            source.contains("wave.impact * churn * lace"),
+            "impact must reach the foam once, or an oblique face foams nothing at all"
+        );
+    }
+
+    #[test]
+    fn the_cliff_faces_only_the_swell_that_runs_at_it() {
+        let mut swells = SwellSet::default();
+        swells.count = 2;
+        swells.waves[0] = SwellWave {
+            direction: Vec2::Y,
+            amplitude: 0.2,
+            ..SwellWave::default()
+        };
+        swells.waves[1] = SwellWave {
+            direction: Vec2::X,
+            amplitude: 1.0,
+            ..SwellWave::default()
+        };
+        assert!(swells.dominant_direction().angle_to(Vec2::X) < 0.3);
+    }
+
+    #[test]
+    fn a_flat_sea_still_faces_somewhere() {
+        assert_eq!(SwellSet::default().dominant_direction(), Vec2::Y);
     }
 
     #[test]
@@ -1555,6 +1669,83 @@ mod tests {
         );
         assert!(coast.swash_at(0.0, std::f32::consts::FRAC_PI_2) > 0.0);
         assert_eq!(coast.swash_at(10.0, std::f32::consts::FRAC_PI_2), 0.0, "no lap in deep water");
+    }
+
+    #[test]
+    fn waves_shorten_as_they_shoal() {
+        let coast = WaterCoast::default();
+        let cutoff = coast.cutoff_depth();
+        assert!((coast.wavenumber(cutoff * 3.0) - coast.wavenumber0()).abs() < 1.0e-5);
+        assert!((coast.wavenumber(cutoff) - coast.wavenumber0()).abs() < 1.0e-5);
+        let mid = coast.wavenumber(cutoff * 0.25);
+        assert!(mid > coast.wavenumber0());
+        assert!((mid / coast.wavenumber0() - 2.0).abs() < 1.0e-4, "k scales as 1/sqrt(h)");
+        assert!(coast.wavenumber(0.0) >= mid);
+    }
+
+    #[test]
+    fn the_shoal_phase_is_monotonic_and_smooth_across_the_cutoff() {
+        let coast = WaterCoast::default();
+        let cutoff = coast.cutoff_depth();
+        let step = cutoff / 200.0;
+        let mut previous = coast.shoal_phase(cutoff * 0.2, 0.4);
+        let mut previous_rate = 0.0;
+        let mut depth = cutoff * 0.2;
+        while depth < cutoff * 2.0 {
+            depth += step;
+            let phase = coast.shoal_phase(depth, 0.4);
+            assert!(phase > previous, "phase must grow offshore at {depth} m");
+            let rate = (phase - previous) / step;
+            if previous_rate > 0.0 {
+                assert!(
+                    (rate - previous_rate).abs() <= 0.1 * previous_rate,
+                    "phase gradient jumps at {depth} m: {rate} after {previous_rate}"
+                );
+            }
+            previous_rate = rate;
+            previous = phase;
+        }
+    }
+
+    #[test]
+    fn the_crest_steepens_only_where_the_wave_breaks() {
+        let coast = WaterCoast::default();
+        assert!((coast.break_skew(0.0) - COAST_CREST_SKEW).abs() < 1.0e-6);
+        assert!(coast.break_skew(0.5) < coast.break_skew(0.0));
+        assert_eq!(coast.break_skew(COAST_BREAK_DEPTH), 0.0);
+        assert_eq!(coast.break_skew(9.0), 0.0);
+    }
+
+    #[test]
+    fn a_skewed_crest_peaks_early() {
+        let coast = WaterCoast::default();
+        assert!((coast.crest(std::f32::consts::FRAC_PI_2, 0.0) - 1.0).abs() < 1.0e-6);
+        let mut peak = f32::MIN;
+        let mut peak_phase = 0.0;
+        for step in 0..4096 {
+            let phase = step as f32 * TAU / 4096.0;
+            let value = coast.crest(phase, COAST_CREST_SKEW);
+            if value > peak {
+                peak = value;
+                peak_phase = phase;
+            }
+        }
+        assert!(peak > 1.0, "the skew must add height to the crest");
+        assert!(
+            peak_phase < std::f32::consts::FRAC_PI_2,
+            "the crest leans shoreward, peaked at {peak_phase}"
+        );
+    }
+
+    #[test]
+    fn the_cpu_coast_mirrors_the_shader() {
+        let source = include_str!("../shaders/water/coast.wesl");
+        assert!(source.contains("sin(phase) + skew * sin(2.0 * phase)"));
+        assert!(source.contains("cos(phase) + 2.0 * skew * cos(2.0 * phase)"));
+        assert!(source.contains(&format!("COAST_GRAVITY: f32 = {COAST_GRAVITY}")));
+        assert!(source.contains(&format!("COAST_CREST_SKEW: f32 = {COAST_CREST_SKEW}")));
+        assert!(source.contains(&format!("COAST_BREAK_DEPTH: f32 = {COAST_BREAK_DEPTH}")));
+        assert!(source.contains(&format!("COAST_SHOAL_FLOOR: f32 = {COAST_SHOAL_FLOOR}")));
     }
 
     #[test]
