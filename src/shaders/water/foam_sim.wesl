@@ -1,6 +1,6 @@
 import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_rg, field2d_sample_rgba};
 import package::shaders::water::obstacle_math::{deflect_flow, rock_foam_edge, rock_wake_foam};
-import package::shaders::water::swell_types::{SwellSet, swell_normal};
+import package::shaders::water::swell_types::{SwellSet, swell_height, swell_normal};
 import package::shaders::water::wake::WakeSet;
 
 const FOAM_SIM_CREST_FLOOR: f32 = 0.28;
@@ -18,7 +18,7 @@ const FOAM_SIM_DRIFT: vec2<f32> = vec2<f32>(0.05, -0.035);
 struct FoamSim {
     bounds_min: vec2<f32>,
     size: u32,
-    pad0: u32,
+    waterline: f32,
     offset_x: i32,
     offset_y: i32,
     advance_x: i32,
@@ -118,6 +118,10 @@ fn foam_velocity(world_xz: vec2<f32>) -> vec2<f32> {
     return field2d_sample_rg(foam_flow_map, foam_flow_field, world_xz) + FOAM_SIM_DRIFT;
 }
 
+fn foam_surface_at(world_xz: vec2<f32>) -> f32 {
+    return foam_sim.waterline + swell_height(foam_swells, world_xz, foam_sim.time, foam_sim.edge_len);
+}
+
 fn foam_crest_source(world_xz: vec2<f32>) -> f32 {
     let tilt = length(swell_normal(foam_swells, world_xz, foam_sim.time, foam_sim.edge_len).xz);
     return smoothstep(FOAM_SIM_CREST_FLOOR, FOAM_SIM_CREST_CEIL, tilt);
@@ -196,9 +200,10 @@ fn foam_advect_step(@builtin(global_invocation_id) gid: vec3<u32>) {
             * 0.25,
         foam_sim.diffuse,
     );
+    let water_y = foam_surface_at(world);
     let rock_source = max(
-        rock_wake_foam(obs, raw_velocity),
-        rock_foam_edge(obs, length(raw_velocity), 0.0),
+        rock_wake_foam(obs, raw_velocity, water_y),
+        rock_foam_edge(obs, length(raw_velocity), 0.0, water_y),
     );
     let source = clamp(
         max(
@@ -215,12 +220,15 @@ fn foam_advect_step(@builtin(global_invocation_id) gid: vec3<u32>) {
         1.0,
     );
     let foam = clamp(
-        spread.x * exp(-foam_sim.decay * foam_sim.dt) + source,
+        max(spread.x * exp(-foam_sim.decay * foam_sim.dt), source),
         0.0,
         1.0,
     );
     let aeration = clamp(
-        spread.y * exp(-foam_sim.aeration_decay * foam_sim.dt) + source * FOAM_SIM_AERATION,
+        max(
+            spread.y * exp(-foam_sim.aeration_decay * foam_sim.dt),
+            source * FOAM_SIM_AERATION,
+        ),
         0.0,
         1.0,
     );

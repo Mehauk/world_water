@@ -45,7 +45,7 @@ const FOAM_MAX_DT: f32 = 0.1;
 struct FoamSimUniform {
     bounds_min: Vec2,
     size: u32,
-    pad0: u32,
+    waterline: f32,
     offset: IVec2,
     advance: IVec2,
     texel: f32,
@@ -80,6 +80,7 @@ pub struct FoamSimInputs {
     pub advance: IVec2,
     pub time: f32,
     pub dt: f32,
+    pub waterline: f32,
 }
 
 #[derive(Resource)]
@@ -239,6 +240,7 @@ fn sync_foam_inputs(
     inputs.advance = advance;
     inputs.time = time.elapsed_secs();
     inputs.dt = time.delta_secs().min(FOAM_MAX_DT);
+    inputs.waterline = sea.sea_level + sea.effective_swash_amplitude();
     inputs.rocks = coastal.is_some();
     inputs.obstacle = obstacle_map
         .as_ref()
@@ -381,7 +383,7 @@ fn advance_foam_field(
     let uniform = FoamSimUniform {
         bounds_min: inputs.bounds_min,
         size: FOAM_SIM_SIZE,
-        pad0: 0,
+        waterline: inputs.waterline,
         offset: inputs.offset,
         advance: inputs.advance,
         texel: FOAM_SIM_TEXEL,
@@ -632,6 +634,22 @@ mod tests {
         assert!(
             !extension.foam_advected,
             "a tier without advected foam must compile the read out"
+        );
+    }
+
+    #[test]
+    fn the_sim_is_told_where_the_waterline_rests() {
+        let mut app = seeded_app();
+        app.world_mut().resource_mut::<SeaState>().sea_level = 0.75;
+        step(&mut app);
+        let expected = {
+            let sea = app.world().resource::<SeaState>();
+            sea.sea_level + sea.effective_swash_amplitude()
+        };
+        let inputs = app.world().resource::<FoamSimInputs>();
+        assert!(
+            (inputs.waterline - expected).abs() < 1.0e-6,
+            "rocks only foam where the sea reaches them, so the sim needs the waterline"
         );
     }
 

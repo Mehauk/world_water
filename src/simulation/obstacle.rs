@@ -11,7 +11,8 @@ use crate::render::{WaterMaterial, WaterSurface};
 use crate::simulation::ripples::RippleField;
 use crate::simulation::surface_waves::SurfaceWaveField;
 
-pub const OBSTACLE_CROWN_BAND: f32 = 2.0;
+pub const OBSTACLE_WAKE_REACH: f32 = 3.0;
+pub const OBSTACLE_CROWN_BAND: f32 = OBSTACLE_WAKE_REACH;
 pub const OBSTACLE_FOAM_BAND: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -431,6 +432,23 @@ mod tests {
             inside.grad.dot(outward) > 0.9,
             "the gradient points off the rock face: {:?}",
             inside.grad
+        );
+    }
+
+    #[test]
+    fn the_crown_is_baked_where_the_foam_reads_it() {
+        let rock = PlacedObstacle::new(vec3(0.0, 1.0, 0.0), 2.0, 1.5);
+        let field = bake_obstacle_field(&[rock], spec());
+        let flank = field.sample_at(vec2(4.8, 0.0));
+        assert!(
+            flank.distance > OBSTACLE_FOAM_BAND && flank.distance < OBSTACLE_WAKE_REACH,
+            "the probe sits in the wake band, off the rock face: {}",
+            flank.distance
+        );
+        assert!(
+            (flank.crown - 1.0).abs() < 0.01,
+            "the wake band must carry the rock height, not the empty fill: {}",
+            flank.crown
         );
     }
 

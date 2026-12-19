@@ -1,5 +1,6 @@
 const OBSTACLE_FOAM_BAND: f32 = 0.7;
 const OBSTACLE_FOAM_CALM: f32 = 0.18;
+const OBSTACLE_SPLASH_REACH: f32 = 0.5;
 const OBSTACLE_DEFLECT_BAND: f32 = 1.5;
 const OBSTACLE_FLANK_GAIN: f32 = 0.35;
 const OBSTACLE_WAKE_REACH: f32 = 3.0;
@@ -8,8 +9,15 @@ const OBSTACLE_PILLOW_REACH: f32 = 1.6;
 const OBSTACLE_PILLOW_GAIN: f32 = 0.08;
 const OBSTACLE_GRAVITY: f32 = 9.81;
 
-fn rock_foam_edge(obs: vec4<f32>, flow_speed: f32, crest: f32) -> f32 {
+fn rock_washes(obs: vec4<f32>, water_y: f32) -> bool {
+    return obs.w >= water_y - OBSTACLE_SPLASH_REACH;
+}
+
+fn rock_foam_edge(obs: vec4<f32>, flow_speed: f32, crest: f32, water_y: f32) -> f32 {
     if (obs.x < 0.0 || obs.x > OBSTACLE_FOAM_BAND) {
+        return 0.0;
+    }
+    if (!rock_washes(obs, water_y)) {
         return 0.0;
     }
     let ring = 1.0 - smoothstep(0.0, OBSTACLE_FOAM_BAND, obs.x);
@@ -33,8 +41,11 @@ fn deflect_flow(velocity: vec2<f32>, obs: vec4<f32>) -> vec2<f32> {
     return deflected * (1.0 + OBSTACLE_FLANK_GAIN * flank * mask);
 }
 
-fn rock_wake_foam(obs: vec4<f32>, velocity: vec2<f32>) -> f32 {
+fn rock_wake_foam(obs: vec4<f32>, velocity: vec2<f32>, water_y: f32) -> f32 {
     if (obs.x < 0.0 || obs.x > OBSTACLE_WAKE_REACH) {
+        return 0.0;
+    }
+    if (!rock_washes(obs, water_y)) {
         return 0.0;
     }
     let speed = length(velocity);
