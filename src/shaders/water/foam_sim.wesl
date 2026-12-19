@@ -1,17 +1,13 @@
 import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_rg, field2d_sample_rgba};
-import package::shaders::water::obstacle_math::{deflect_flow, rock_foam_edge, rock_wake_foam};
-import package::shaders::water::swell_types::{SwellSet, swell_height, swell_normal};
-import package::shaders::water::wake::WakeSet;
+import package::shaders::water::obstacle_math::{deflect_flow, rock_break_foam, rock_wake_foam};
+import package::shaders::water::swell_types::{SwellSet, swell_height};
 
-const FOAM_SIM_CREST_FLOOR: f32 = 0.28;
-const FOAM_SIM_CREST_CEIL: f32 = 0.55;
 const FOAM_SIM_RIVER_FLOOR: f32 = 1.2;
 const FOAM_SIM_RIVER_CEIL: f32 = 3.0;
 const FOAM_SIM_CHUTE_FLOOR: f32 = 0.15;
 const FOAM_SIM_CHUTE_CEIL: f32 = 0.6;
-const FOAM_SIM_WAKE_WIDTH: f32 = 2.2;
-const FOAM_SIM_WAKE_HEADS: u32 = 4u;
-const FOAM_SIM_WAKE_NODES: u32 = 48u;
+const FOAM_SIM_CHUTE_FLOW_FLOOR: f32 = 0.6;
+const FOAM_SIM_CHUTE_FLOW_CEIL: f32 = 1.6;
 const FOAM_SIM_AERATION: f32 = 0.5;
 const FOAM_SIM_DRIFT: vec2<f32> = vec2<f32>(0.05, -0.035);
 
@@ -28,8 +24,6 @@ struct FoamSim {
     decay: f32,
     aeration_decay: f32,
     diffuse: f32,
-    crest_gain: f32,
-    wake_gain: f32,
     river_gain: f32,
     time: f32,
     edge_len: f32,
@@ -43,27 +37,24 @@ var<uniform> foam_sim: FoamSim;
 var<uniform> foam_swells: SwellSet;
 
 @group(0) @binding(2)
-var<uniform> foam_wakes: WakeSet;
-
-@group(0) @binding(3)
 var<uniform> foam_flow_field: WorldField;
 
-@group(0) @binding(4)
+@group(0) @binding(3)
 var foam_flow_map: texture_2d<f32>;
 
-@group(0) @binding(5)
+@group(0) @binding(4)
 var foam_prev: texture_2d<f32>;
 
-@group(0) @binding(6)
+@group(0) @binding(5)
 var foam_next: texture_storage_2d<rg16float, write>;
 
-@group(0) @binding(7)
+@group(0) @binding(6)
 var foam_rw: texture_storage_2d<rg16float, write>;
 
-@group(0) @binding(8)
+@group(0) @binding(7)
 var<uniform> foam_obstacle_field: WorldField;
 
-@group(0) @binding(9)
+@group(0) @binding(8)
 var foam_obstacle_map: texture_2d<f32>;
 
 const FOAM_SIM_ROCK_GAIN: f32 = 0.8;
@@ -122,53 +113,12 @@ fn foam_surface_at(world_xz: vec2<f32>) -> f32 {
     return foam_sim.waterline + swell_height(foam_swells, world_xz, foam_sim.time, foam_sim.edge_len);
 }
 
-fn foam_crest_source(world_xz: vec2<f32>) -> f32 {
-    let tilt = length(swell_normal(foam_swells, world_xz, foam_sim.time, foam_sim.edge_len).xz);
-    return smoothstep(FOAM_SIM_CREST_FLOOR, FOAM_SIM_CREST_CEIL, tilt);
-}
-
-fn foam_wake_source(world_xz: vec2<f32>) -> f32 {
-    var foam = 0.0;
-    for (var head: u32 = 0u; head < FOAM_SIM_WAKE_HEADS; head = head + 1u) {
-        let h = foam_wakes.heads[head];
-        if (h.count < 2u || h.beam <= 0.0 || h.lifetime <= 0.0) {
-            continue;
-        }
-        let stem = foam_wakes.nodes[h.first];
-        let off = world_xz - stem.position;
-        if (h.reach > 0.0 && dot(off, off) > h.reach * h.reach) {
-            continue;
-        }
-        let last = h.first + min(h.count, FOAM_SIM_WAKE_NODES) - 1u;
-        var best = 1.0e10;
-        var age = 1.0e5;
-        var pace = 0.1;
-        for (var i: u32 = h.first; i + 1u <= last; i = i + 1u) {
-            let node = foam_wakes.nodes[i];
-            let next = foam_wakes.nodes[i + 1u];
-            let span = next.position - node.position;
-            let near = world_xz - node.position;
-            let t = clamp(dot(near, span) / max(dot(span, span), 1.0e-4), 0.0, 1.0);
-            let offset = near - span * t;
-            let distance = dot(offset, offset);
-            if (distance < best) {
-                best = distance;
-                age = mix(foam_sim.time - node.birth, foam_sim.time - next.birth, t);
-                pace = max(mix(node.speed, next.speed, t), 0.1);
-            }
-        }
-        let fade = max(1.0 - age / h.lifetime, 0.0);
-        let drive = clamp(pace / max(h.full_speed, 0.1), 0.0, 1.0);
-        let width = h.beam * FOAM_SIM_WAKE_WIDTH;
-        foam = foam + exp(-best / (width * width)) * fade * drive * h.gain;
-    }
-    return clamp(foam, 0.0, 1.0);
-}
-
 fn foam_river_source(world_xz: vec2<f32>, velocity: vec2<f32>) -> f32 {
     let flow = field2d_sample_rgba(foam_flow_map, foam_flow_field, world_xz);
-    let rapid = smoothstep(FOAM_SIM_RIVER_FLOOR, FOAM_SIM_RIVER_CEIL, length(velocity));
-    let chute = smoothstep(FOAM_SIM_CHUTE_FLOOR, FOAM_SIM_CHUTE_CEIL, flow.a);
+    let speed = length(velocity);
+    let rapid = smoothstep(FOAM_SIM_RIVER_FLOOR, FOAM_SIM_RIVER_CEIL, speed);
+    let falling = smoothstep(FOAM_SIM_CHUTE_FLOW_FLOOR, FOAM_SIM_CHUTE_FLOW_CEIL, speed);
+    let chute = smoothstep(FOAM_SIM_CHUTE_FLOOR, FOAM_SIM_CHUTE_CEIL, flow.a) * falling;
     return clamp(max(rapid, chute), 0.0, 1.0);
 }
 
@@ -201,19 +151,14 @@ fn foam_advect_step(@builtin(global_invocation_id) gid: vec3<u32>) {
         foam_sim.diffuse,
     );
     let water_y = foam_surface_at(world);
+    let surge = length(raw_velocity);
     let rock_source = max(
         rock_wake_foam(obs, raw_velocity, water_y),
-        rock_foam_edge(obs, length(raw_velocity), 0.0, water_y),
+        rock_break_foam(obs, surge, water_y),
     );
     let source = clamp(
         max(
-            max(
-                max(
-                    foam_crest_source(world) * foam_sim.crest_gain,
-                    foam_wake_source(world) * foam_sim.wake_gain,
-                ),
-                foam_river_source(world, velocity) * foam_sim.river_gain,
-            ),
+            foam_river_source(world, velocity) * foam_sim.river_gain,
             rock_source * FOAM_SIM_ROCK_GAIN,
         ),
         0.0,

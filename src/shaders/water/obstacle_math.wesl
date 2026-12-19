@@ -13,16 +13,22 @@ fn rock_washes(obs: vec4<f32>, water_y: f32) -> bool {
     return obs.w >= water_y - OBSTACLE_SPLASH_REACH;
 }
 
-fn rock_foam_edge(obs: vec4<f32>, flow_speed: f32, crest: f32, water_y: f32) -> f32 {
+fn rock_foam_ring(obs: vec4<f32>) -> f32 {
     if (obs.x < 0.0 || obs.x > OBSTACLE_FOAM_BAND) {
         return 0.0;
     }
+    return 1.0 - smoothstep(0.0, OBSTACLE_FOAM_BAND, obs.x);
+}
+
+fn rock_break_foam(obs: vec4<f32>, surge: f32, water_y: f32) -> f32 {
     if (!rock_washes(obs, water_y)) {
         return 0.0;
     }
-    let ring = 1.0 - smoothstep(0.0, OBSTACLE_FOAM_BAND, obs.x);
-    let surge = OBSTACLE_FOAM_CALM + max(flow_speed, crest);
-    return clamp(ring * surge, 0.0, 1.0);
+    return clamp(rock_foam_ring(obs) * surge, 0.0, 1.0);
+}
+
+fn rock_foam_edge(obs: vec4<f32>, flow_speed: f32, crest: f32, water_y: f32) -> f32 {
+    return rock_break_foam(obs, OBSTACLE_FOAM_CALM + max(flow_speed, crest), water_y);
 }
 
 fn deflect_flow(velocity: vec2<f32>, obs: vec4<f32>) -> vec2<f32> {

@@ -279,6 +279,58 @@ fn the_foam_sim_compute_keeps_its_own_bindings() {
 }
 
 #[test]
+fn the_foam_sim_injects_events_not_recorded_history() {
+    let source = include_str!("../src/shaders/water/foam_sim.wesl");
+    assert!(
+        !source.contains("WakeSet") && !source.contains("foam_wakes"),
+        "the wake already carries its own trail; the field must not hold a second one"
+    );
+    assert!(
+        source.contains("max(spread.x * exp(-foam_sim.decay * foam_sim.dt), source)"),
+        "sources must floor the field, not accumulate into it frame over frame"
+    );
+    assert!(
+        source.contains("rock_break_foam"),
+        "rock foam must be driven by the surge that breaks it"
+    );
+    assert!(
+        !source.contains("rock_foam_edge"),
+        "the calm-water stain must not be a sim source"
+    );
+    assert!(
+        !source.contains("swell_normal"),
+        "a global swell tilt is not an event; it foams every enclosed pool on the map"
+    );
+    assert!(
+        source.contains("swell_height"),
+        "the field still needs the swelled waterline to know what a rock washes"
+    );
+    assert!(
+        source.contains("rock_break_foam(obs, surge, water_y)"),
+        "the surge that rings a rock is the flow reaching it, nothing else"
+    );
+    assert!(
+        source.contains("smoothstep(FOAM_SIM_CHUTE_FLOOR, FOAM_SIM_CHUTE_CEIL, flow.a) * falling"),
+        "a baked grade foams only where water is actually moving over it"
+    );
+    assert!(
+        source.contains("let falling = smoothstep(FOAM_SIM_CHUTE_FLOW_FLOOR, FOAM_SIM_CHUTE_FLOW_CEIL, speed);"),
+        "the gate on a chute is the speed of the water, not the steepness of the ground"
+    );
+    let obstacles = include_str!("../src/shaders/water/obstacle_math.wesl");
+    let break_at = obstacles
+        .find("fn rock_break_foam")
+        .expect("the surge-driven rock source ships");
+    let edge_at = obstacles
+        .find("fn rock_foam_edge")
+        .expect("the stain keeps its calm floor");
+    assert!(
+        !obstacles[break_at..edge_at].contains("OBSTACLE_FOAM_CALM"),
+        "a rock at rest in calm water must inject no foam"
+    );
+}
+
+#[test]
 fn the_water_shader_fades_foam_on_pixels_not_view_distance() {
     let shipped = include_str!("../src/shaders/water/water.wesl");
     assert!(
