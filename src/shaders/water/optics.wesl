@@ -25,6 +25,10 @@ const SKY_REFLECTION_MIN_HEIGHT: f32 = 0.12;
 const SKY_DOWN_HORIZON_WEIGHT: f32 = 0.7;
 const SKY_DOWN_GAIN: f32 = 0.9;
 
+fn finite_radiance(radiance: vec3<f32>) -> vec3<f32> {
+    return select(vec3<f32>(0.0), radiance, radiance >= vec3<f32>(0.0));
+}
+
 fn sky_downwelling(optics: WaterOptics) -> vec3<f32> {
     return mix(optics.sky_zenith, optics.sky_horizon, SKY_DOWN_HORIZON_WEIGHT) * SKY_DOWN_GAIN;
 }

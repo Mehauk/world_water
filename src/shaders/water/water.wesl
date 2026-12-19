@@ -22,7 +22,7 @@ import package::shaders::water::foam::{
 };
 import package::shaders::water::obstacle::obstacle_at;
 import package::shaders::water::obstacle_math::{deflect_flow, rock_foam_edge, rock_pillow_slope, rock_wake_foam, waterfall_spray_widen, waterfall_thickness};
-import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
+import package::shaders::water::optics::{finite_radiance, sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
@@ -331,6 +331,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
 
     out.color = apply_pbr_lighting(pbr_input);
+    out.color = vec4<f32>(finite_radiance(out.color.rgb), out.color.a);
 
     var under_term: vec3<f32> = vec3<f32>(0.0);
     if (front) {
