@@ -20,6 +20,8 @@ import package::shaders::water::foam_advect::advected_foam_at;
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_lace, foam_normal_bump, foam_surface_mask, foam_subsurface, foam_sun_shade, foam_veil_mix, foam_veil_tint, river_edge_mask, sea_foam_flow, shore_edge_mask, shore_foam_lip,
 };
+import package::shaders::water::obstacle::obstacle_at;
+import package::shaders::water::obstacle_math::{deflect_flow, rock_foam_edge, rock_pillow_slope, rock_wake_foam, waterfall_spray_widen, waterfall_thickness};
 import package::shaders::water::optics::{sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
@@ -119,6 +121,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     @if(WATER_COAST) {
         ctx.slope = ctx.slope + coast_lap.slope;
     }
+    var rock = vec4<f32>(1.0e5, 1.0, 0.0, 0.0);
+    @if(WATER_ROCKS) {
+        rock = obstacle_at(ctx.p.xz);
+        ctx.slope = ctx.slope + rock_pillow_slope(rock, detail.drift);
+    }
     let swell_tilt = length(pbr_input.N.xz);
     let facing_slope = select(-ctx.slope, ctx.slope, front);
     pbr_input.N = tilt_normal(pbr_input.N, facing_slope);
@@ -210,6 +217,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
     }
     pbr_input.material.reflectance = pbr_input.material.reflectance * edge_fade;
+    @if(WATER_ROCKS) {
+        pbr_input.material.base_color.a = pbr_input.material.base_color.a * waterfall_thickness(rock, 1.0);
+    }
     @if(WATER_COAST) {
         let gloss_fade = smoothstep(0.0, 0.04, vertical_depth);
         pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness + 0.25 * (1.0 - gloss_fade), 0.0, 1.0);
@@ -234,6 +244,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         ctx.obstacle_edge = wake.w;
         @if(WATER_BODY_FOAM) {
             ctx.obstacle_edge = max(ctx.obstacle_edge, body_contact_mask(body_distance));
+        }
+        @if(WATER_ROCKS) {
+            ctx.obstacle_edge = max(ctx.obstacle_edge, rock_foam_edge(rock, length(foam_flow), length(ctx.slope)));
+            ctx.obstacle_edge = max(ctx.obstacle_edge, rock_wake_foam(rock, foam_flow));
         }
         ctx.river_edge = 0.0;
         if (!ocean_body) {
@@ -278,6 +292,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             if (profile.w > 0.0) {
                 ctx.foam = clamp(ctx.foam + boil_froth(profile.w), 0.0, 1.0);
                 ctx.veil = clamp(ctx.veil + profile.w, 0.0, 1.0);
+            }
+            @if(WATER_ROCKS) {
+                let widen = waterfall_spray_widen(rock, ctx.p.y);
+                if (widen > 0.0) {
+                    let splash = curtain_foam(chute, water.time, widen);
+                    ctx.foam = clamp(max(ctx.foam, splash), 0.0, 1.0);
+                    ctx.veil = clamp(max(ctx.veil, splash), 0.0, 1.0);
+                }
             }
         }
         if (ctx.foam > 0.0) {

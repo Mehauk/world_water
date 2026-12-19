@@ -58,6 +58,7 @@ struct FoamSimUniform {
     river_gain: f32,
     time: f32,
     edge_len: f32,
+    rocks: f32,
 }
 
 #[derive(Resource, ExtractResource, Clone, Default)]
@@ -69,6 +70,9 @@ pub struct FoamSimInputs {
     pub write: Handle<Image>,
     pub flow: Handle<Image>,
     pub flow_field: WorldField,
+    pub obstacle: Handle<Image>,
+    pub obstacle_field: WorldField,
+    pub rocks: bool,
     pub swells: SwellSet,
     pub wakes: WakeSet,
     pub bounds_min: Vec2,
@@ -109,6 +113,7 @@ impl Plugin for FoamAdvectPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
+        render_app.init_resource::<FoamSimGpu>();
         render_app.add_systems(
             Render,
             advance_foam_field.in_set(RenderSystems::PrepareResources),
@@ -207,6 +212,8 @@ fn sync_foam_inputs(
     viewer: Res<SeaViewer>,
     wakes: Res<WakeField>,
     assets: Res<FoamFieldAssets>,
+    coastal: Option<Res<crate::simulation::obstacle::ObstacleField>>,
+    obstacle_map: Option<Res<crate::simulation::obstacle::ObstacleMap>>,
     mut state: ResMut<FoamGridState>,
     mut inputs: ResMut<FoamSimInputs>,
 ) {
@@ -232,6 +239,16 @@ fn sync_foam_inputs(
     inputs.advance = advance;
     inputs.time = time.elapsed_secs();
     inputs.dt = time.delta_secs().min(FOAM_MAX_DT);
+    inputs.rocks = coastal.is_some();
+    inputs.obstacle = obstacle_map
+        .as_ref()
+        .and_then(|map| map.0.as_ref())
+        .map(|(_, handle)| handle.clone())
+        .unwrap_or_else(|| assets.placeholder.clone());
+    inputs.obstacle_field = coastal
+        .as_deref()
+        .map(|field| field.world_field())
+        .unwrap_or_default();
     let pending = state.read.clone();
     state.read = state.write.clone();
     state.write = pending;
@@ -281,6 +298,8 @@ fn step_layout() -> BindGroupLayoutDescriptor {
             sampled_2d_unfilterable(4),
             sampled_2d(5),
             storage_2d_write(6, FOAM_FORMAT),
+            uniform(8, WorldField::min_size().get()),
+            sampled_2d_unfilterable(9),
         ],
     }
 }
@@ -303,6 +322,7 @@ struct FoamSimPipes {
     swells: Buffer,
     wakes: Buffer,
     flow_field: Buffer,
+    obstacle_field: Buffer,
     step: CachedComputePipelineId,
     clear: CachedComputePipelineId,
 }
@@ -332,6 +352,7 @@ fn advance_foam_field(
             swells: buffer("foam swells", SwellSet::min_size().get()),
             wakes: buffer("foam wakes", WakeSet::min_size().get()),
             flow_field: buffer("foam flow field", WorldField::min_size().get()),
+            obstacle_field: buffer("foam obstacle field", WorldField::min_size().get()),
             step: queue_compute(
                 &pipeline_cache,
                 "foam_advect_step",
@@ -349,10 +370,11 @@ fn advance_foam_field(
         }
     });
 
-    let (Some(read), Some(write), Some(flow)) = (
+    let (Some(read), Some(write), Some(flow), Some(obstacle)) = (
         images.get(&inputs.read),
         images.get(&inputs.write),
         images.get(&inputs.flow),
+        images.get(&inputs.obstacle),
     ) else {
         return;
     };
@@ -372,11 +394,13 @@ fn advance_foam_field(
         river_gain: FOAM_RIVER_GAIN,
         time: inputs.time,
         edge_len: 0.0,
+        rocks: f32::from(inputs.rocks),
     };
     queue.write_buffer(&pipes.sim, 0, &encode_uniform(&uniform));
     queue.write_buffer(&pipes.swells, 0, &encode_uniform(&inputs.swells));
     queue.write_buffer(&pipes.wakes, 0, &encode_uniform(&inputs.wakes));
     queue.write_buffer(&pipes.flow_field, 0, &encode_uniform(&inputs.flow_field));
+    queue.write_buffer(&pipes.obstacle_field, 0, &encode_uniform(&inputs.obstacle_field));
 
     let groups = [groups_for(FOAM_SIM_SIZE, FOAM_WORKGROUP); 3];
     if inputs.advance != IVec2::ZERO {
@@ -434,6 +458,14 @@ fn advance_foam_field(
                 binding: 6,
                 resource: BindingResource::TextureView(&write.texture_view),
             },
+            BindGroupEntry {
+                binding: 8,
+                resource: pipes.obstacle_field.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 9,
+                resource: BindingResource::TextureView(&obstacle.texture_view),
+            },
         ],
     );
     if let Some(pipeline) = pipeline_cache.get_compute_pipeline(pipes.step) {
@@ -484,9 +516,14 @@ mod tests {
              viewer: Res<SeaViewer>,
              wakes: Res<WakeField>,
              assets: Res<FoamFieldAssets>,
+             coastal: Option<Res<crate::simulation::obstacle::ObstacleField>>,
+             obstacle_map: Option<Res<crate::simulation::obstacle::ObstacleMap>>,
              state: ResMut<FoamGridState>,
              inputs: ResMut<FoamSimInputs>| {
-                sync_foam_inputs(time, quality, sea, viewer, wakes, assets, state, inputs)
+                sync_foam_inputs(
+                    time, quality, sea, viewer, wakes, assets, coastal, obstacle_map, state,
+                    inputs,
+                )
             },
         )
         .unwrap();

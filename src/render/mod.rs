@@ -40,6 +40,7 @@ use crate::simulation::{scalar_placeholder_image, terrain_sampler};
 
 pub mod mesh;
 pub mod prepass;
+pub mod rock_wet;
 pub mod surface_prepass;
 
 pub const MAX_RIPPLES: usize = 32;
@@ -557,6 +558,7 @@ pub struct WaterMaterialKey {
     pub fft: bool,
     pub coast: bool,
     pub foam_advected: bool,
+    pub rocks: bool,
     pub override_shader: Option<Uuid>,
 }
 
@@ -574,6 +576,7 @@ impl From<&WaterMaterialExt> for WaterMaterialKey {
             fft: ext.fft,
             coast: ext.coast,
             foam_advected: ext.foam_advected,
+            rocks: ext.rocks,
             override_shader: ext.override_shader.as_ref().and_then(shader_override_uuid),
         }
     }
@@ -592,6 +595,7 @@ pub fn water_shader_defs(key: &WaterMaterialKey) -> Vec<ShaderDefVal> {
         ShaderDefVal::Bool("WATER_FFT".into(), key.fft),
         ShaderDefVal::Bool("WATER_COAST".into(), key.coast),
         ShaderDefVal::Bool("WATER_FOAM_ADVECT".into(), key.foam_advected),
+        ShaderDefVal::Bool("WATER_ROCKS".into(), key.rocks),
     ]
 }
 
@@ -660,6 +664,10 @@ pub struct WaterMaterialExt {
     pub foam_field: WorldField,
     #[texture(127, sample_type = "float", filterable = false)]
     pub foam_map: Handle<Image>,
+    #[uniform(128)]
+    pub obstacle_field: WorldField,
+    #[texture(129, sample_type = "float", filterable = false)]
+    pub obstacle_map: Handle<Image>,
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
@@ -671,6 +679,7 @@ pub struct WaterMaterialExt {
     pub fft: bool,
     pub coast: bool,
     pub foam_advected: bool,
+    pub rocks: bool,
     pub override_shader: Option<Handle<Shader>>,
 }
 
@@ -701,6 +710,8 @@ impl Default for WaterMaterialExt {
             coastal_map: default(),
             foam_field: default(),
             foam_map: default(),
+            obstacle_field: default(),
+            obstacle_map: default(),
             foam: true,
             optics: true,
             ripples: true,
@@ -712,6 +723,7 @@ impl Default for WaterMaterialExt {
             fft: false,
             coast: true,
             foam_advected: false,
+            rocks: false,
             override_shader: None,
         }
     }

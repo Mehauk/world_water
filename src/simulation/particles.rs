@@ -8,6 +8,7 @@ use crate::bodies::bake::BakedWaterField;
 use crate::ocean::coast_bake::{
     CLIFF_SPRAY_MIN_CLIFF, CLIFF_SPRAY_MIN_IMPACT, CLIFF_SPRAY_REACH, CoastalField,
 };
+use crate::simulation::obstacle::RockSplashes;
 use crate::ocean::quality::WaterQualityConfig;
 
 pub const SPRAY_MAX: usize = 512;
@@ -112,14 +113,16 @@ fn init_spray_entity(
 fn derive_spray_emitters(
     baked: Option<Res<BakedWaterField>>,
     coastal: Option<Res<CoastalField>>,
+    splashes: Option<Res<RockSplashes>>,
     mut emitters: ResMut<SprayEmitters>,
 ) {
-    if baked.is_none() && coastal.is_none() {
+    if baked.is_none() && coastal.is_none() && splashes.is_none() {
         return;
     }
     let baked_changed = baked.as_ref().is_some_and(|field| field.is_changed());
     let coastal_changed = coastal.as_ref().is_some_and(|field| field.is_changed());
-    if !baked_changed && !coastal_changed {
+    let splashing = splashes.as_ref().is_some_and(|s| !s.points.is_empty());
+    if !baked_changed && !coastal_changed && !splashing {
         return;
     }
     let mut points: Vec<SprayEmitter> = Vec::new();
@@ -138,6 +141,12 @@ fn derive_spray_emitters(
     }
     if let Some(field) = coastal.as_deref() {
         points.extend(cliff_spray_points(field));
+    }
+    if let Some(splashes) = splashes.as_deref() {
+        points.extend(splashes.points.iter().map(|(at, _)| SprayEmitter {
+            position: *at,
+            strength: 0.8,
+        }));
     }
     points.sort_by(|a, b| b.strength.total_cmp(&a.strength));
     points.truncate(EMITTER_MAX);
@@ -321,8 +330,9 @@ mod tests {
             .run_system_once(
                 |baked: Option<Res<BakedWaterField>>,
                  coastal: Option<Res<CoastalField>>,
+                 splashes: Option<Res<RockSplashes>>,
                  emitters: ResMut<SprayEmitters>| {
-                    derive_spray_emitters(baked, coastal, emitters)
+                    derive_spray_emitters(baked, coastal, splashes, emitters)
                 },
             )
             .unwrap();

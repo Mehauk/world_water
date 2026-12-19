@@ -27,6 +27,11 @@ pub use ocean::coast_bake::{
     CoastSample, CoastalField, CoastalGrid, bake_coastal_field, coast_swash_baked_at,
     coastal_rebake_needed,
 };
+pub use simulation::obstacle::{
+    ObstacleField, ObstacleGrid, ObstacleMap, ObstacleSample, ObstacleShape, PlacedObstacle,
+    RockSplashes, WaterObstacle, bake_obstacle_field, obstacle_bounds, obstacle_footprint,
+    obstacle_spec, splash_rocks, stamp_obstacle_boundaries, sync_obstacle_materials,
+};
 pub use ocean::fft::*;
 pub use ocean::forcing::{SurfaceForcing, gerstner_steepness_sum, gerstner_wave};
 pub use ocean::hex_tiling::*;
@@ -53,6 +58,10 @@ pub use render::{
     apply_water_specialization, flip_material_flag, nyquist_wave_damp, shore_vert_damp,
     water_blueprint, water_shader_defs,
 };
+pub use render::rock_wet::{
+    ROCK_CAPILLARY_CREEP, ROCK_INLAND_TIDE, ROCK_SEA_TIDE, ROCK_WET_FEATHER, RockWetExt,
+    RockWetMaterial, RockWetParams, RockWetPlugin, rock_wet_from, sync_rock_wetness, wet_line,
+};
 pub use simulation::foam::{WaterFoamBody, sync_body_foam};
 pub use simulation::foam_advect::{
     FOAM_SIM_SHADER_PATH, FOAM_SIM_SIZE, FOAM_SIM_TEXEL, FoamAdvectPlugin, FoamSimInputs,
@@ -76,6 +85,7 @@ impl Plugin for WaterKitPlugin {
         app.add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .add_plugins(PostProcessPlugin::<UnderwaterPostProcess>::default())
             .add_plugins(render::surface_prepass::WaterSurfacePrepassPlugin)
+            .add_plugins(render::rock_wet::RockWetPlugin)
             .add_systems(Update, sync_dynamic_params_for::<WaterMaterial>);
     }
 }
@@ -111,6 +121,8 @@ impl Plugin for WaterPlugin {
             .init_resource::<SurfaceForcing>()
             .init_resource::<WaterQualityConfig>()
             .init_resource::<OceanConfig>()
+            .init_resource::<simulation::obstacle::ObstacleMap>()
+            .init_resource::<simulation::obstacle::RockSplashes>()
             .add_systems(
                 Startup,
                 (ocean::apply_ocean_swells, render::setup_water_surface).chain(),
@@ -125,6 +137,8 @@ impl Plugin for WaterPlugin {
                     render::mesh::align_sea_ring_holes,
                     render::sync_water_params,
                     simulation::foam::sync_body_foam,
+                    simulation::obstacle::sync_obstacle_materials,
+                    simulation::obstacle::splash_rocks,
                 )
                     .chain(),
             );

@@ -1,4 +1,5 @@
 import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_rg, field2d_sample_rgba};
+import package::shaders::water::obstacle_math::{deflect_flow, rock_foam_edge, rock_wake_foam};
 import package::shaders::water::swell_types::{SwellSet, swell_normal};
 import package::shaders::water::wake::WakeSet;
 
@@ -32,6 +33,7 @@ struct FoamSim {
     river_gain: f32,
     time: f32,
     edge_len: f32,
+    rocks: f32,
 }
 
 @group(0) @binding(0)
@@ -57,6 +59,21 @@ var foam_next: texture_storage_2d<rg16float, write>;
 
 @group(0) @binding(7)
 var foam_rw: texture_storage_2d<rg16float, write>;
+
+@group(0) @binding(8)
+var<uniform> foam_obstacle_field: WorldField;
+
+@group(0) @binding(9)
+var foam_obstacle_map: texture_2d<f32>;
+
+const FOAM_SIM_ROCK_GAIN: f32 = 0.8;
+
+fn foam_obstacle_at(world_xz: vec2<f32>) -> vec4<f32> {
+    if (foam_sim.rocks < 0.5) {
+        return vec4<f32>(1.0e5, 1.0, 0.0, 0.0);
+    }
+    return field2d_sample_rgba(foam_obstacle_map, foam_obstacle_field, world_xz);
+}
 
 fn foam_wrap(cell: vec2<i32>) -> vec2<i32> {
     let size = i32(foam_sim.size);
@@ -165,7 +182,9 @@ fn foam_advect_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cell = vec2<i32>(i32(gid.x), i32(gid.y));
     let here = foam_wrap(cell + vec2<i32>(foam_sim.offset_x, foam_sim.offset_y));
     let world = foam_texel(cell);
-    let velocity = foam_velocity(world);
+    let raw_velocity = foam_velocity(world);
+    let obs = foam_obstacle_at(world);
+    let velocity = deflect_flow(raw_velocity, obs);
     let trail = velocity * foam_sim.dt;
     let held = foam_sample(world - trail);
     let spread = mix(
@@ -177,13 +196,20 @@ fn foam_advect_step(@builtin(global_invocation_id) gid: vec3<u32>) {
             * 0.25,
         foam_sim.diffuse,
     );
+    let rock_source = max(
+        rock_wake_foam(obs, raw_velocity),
+        rock_foam_edge(obs, length(raw_velocity), 0.0),
+    );
     let source = clamp(
         max(
             max(
-                foam_crest_source(world) * foam_sim.crest_gain,
-                foam_wake_source(world) * foam_sim.wake_gain,
+                max(
+                    foam_crest_source(world) * foam_sim.crest_gain,
+                    foam_wake_source(world) * foam_sim.wake_gain,
+                ),
+                foam_river_source(world, velocity) * foam_sim.river_gain,
             ),
-            foam_river_source(world, velocity) * foam_sim.river_gain,
+            rock_source * FOAM_SIM_ROCK_GAIN,
         ),
         0.0,
         1.0,
