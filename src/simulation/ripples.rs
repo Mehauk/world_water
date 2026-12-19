@@ -29,7 +29,7 @@ impl Default for RippleField {
             time: 0.0,
             frequency: 5.0,
             speed: 1.6,
-            decay: 0.9,
+            decay: 0.45,
             spread: 0.25,
             lifetime: 6.0,
         }

@@ -76,5 +76,5 @@ fn ripple_normal(normal: vec3<f32>, slope: vec2<f32>, gain: f32) -> vec3<f32> {
 }
 
 fn ripple_foam_edge(slope: f32, gain: f32) -> f32 {
-    return clamp(slope * gain, 0.0, 1.0);
+    return select(0.0, 1.0 - exp(-slope * gain), slope > 0.0);
 }

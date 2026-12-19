@@ -349,6 +349,19 @@ pub fn stamp_obstacle_boundaries(
 pub const ROCK_SPLASH_REACH: f32 = 0.5;
 pub const ROCK_SPLASH_PERIOD: f32 = 1.7;
 pub const ROCK_SPLASH_LIFE: f32 = 0.9;
+pub const ROCK_SPLASH_PERIOD_SPREAD: f32 = 0.4;
+
+fn splash_stagger(index: usize, now: f32) -> f32 {
+    ((index as f32 * 0.6180339887 + now * 1.7341575).fract() - 0.5) * 2.0
+}
+
+fn splash_washes(crown: f32, surface: f32) -> bool {
+    surface <= crown + ROCK_SPLASH_REACH
+}
+
+fn splash_strength(crown: f32, surface: f32) -> f32 {
+    (surface - crown + ROCK_SPLASH_REACH * 3.0).clamp(0.1, 2.0)
+}
 
 #[derive(Resource, Default)]
 pub struct RockSplashes {
@@ -373,16 +386,17 @@ pub fn splash_rocks(
         if now < splashes.cooldowns[index] {
             continue;
         }
-        let base = placed.center.y - placed.obstacle.half_height;
+        let crown = placed.center.y + placed.obstacle.half_height;
         let swell = sea
             .fft_wave_height_at(placed.center.x, placed.center.z, now)
             .unwrap_or(0.0);
-        let surge = swell + sea.effective_swash_amplitude();
-        if surge + sea.sea_level <= base + ROCK_SPLASH_REACH {
+        let surface = swell + sea.effective_swash_amplitude() + sea.sea_level;
+        if !splash_washes(crown, surface) {
             continue;
         }
-        splashes.cooldowns[index] = now + ROCK_SPLASH_PERIOD;
-        let strength = (surge + sea.sea_level - base).clamp(0.1, 2.0);
+        let stagger = 1.0 + ROCK_SPLASH_PERIOD_SPREAD * splash_stagger(index, now);
+        splashes.cooldowns[index] = now + ROCK_SPLASH_PERIOD * stagger;
+        let strength = splash_strength(crown, surface);
         ripples.splash(placed.center, strength * 0.5, placed.obstacle.radius * 1.5);
         splashes.points.push((
             placed.center + Vec3::Y * placed.obstacle.half_height,
@@ -464,5 +478,38 @@ mod tests {
         ];
         let (low, high) = obstacle_bounds(&rocks, 4.0);
         assert!(low.x < -17.0 && high.x > 16.0);
+    }
+
+    #[test]
+    fn a_submerged_rock_never_splashes() {
+        assert!(
+            !splash_washes(-1.5, 0.5),
+            "a boulder under the sea must not ring on empty water"
+        );
+        assert!(splash_washes(0.0, 0.4), "a rock at the waterline washes");
+    }
+
+    #[test]
+    fn a_rock_always_above_the_sea_still_splashes() {
+        assert!(splash_washes(3.0, 0.5), "waves still break on a dry stack");
+    }
+
+    #[test]
+    fn splash_strength_peaks_where_the_sea_reaches_the_crown() {
+        let washing = splash_strength(0.0, 0.4);
+        let dry = splash_strength(3.0, 0.5);
+        assert!(
+            washing > dry,
+            "a washed crown throws more spray than a dry one: {washing} vs {dry}"
+        );
+        assert!(dry > 0.0);
+    }
+
+    #[test]
+    fn the_splash_stagger_stays_inside_its_band() {
+        for index in 0..64 {
+            let stagger = splash_stagger(index, 12.5);
+            assert!((-1.0..=1.0).contains(&stagger), "{stagger}");
+        }
     }
 }
