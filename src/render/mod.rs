@@ -774,12 +774,11 @@ impl bevy_shader_kit::DynamicParamExtension for WaterMaterialExt {
 #[derive(Resource)]
 pub struct WaterSurface {
     pub material: Handle<WaterMaterial>,
-    pub ring_materials: Vec<Handle<WaterMaterial>>,
 }
 
 impl WaterSurface {
     pub fn all(&self) -> impl Iterator<Item = &Handle<WaterMaterial>> {
-        std::iter::once(&self.material).chain(self.ring_materials.iter())
+        std::iter::once(&self.material)
     }
 }
 
@@ -1021,7 +1020,7 @@ pub(crate) fn setup_water_surface(
     ocean: Res<OceanConfig>,
 ) {
     let placeholder = images.add(fft_placeholder_image());
-    let template = WaterMaterial {
+    let mut template = WaterMaterial {
         base: StandardMaterial {
             base_color: Color::WHITE,
             alpha_mode: AlphaMode::Opaque,
@@ -1062,16 +1061,10 @@ pub(crate) fn setup_water_surface(
             ..default()
         },
     };
-    let ring_materials: Vec<Handle<WaterMaterial>> = (0..CLIPMAP_RINGS)
-        .map(|ring| {
-            let mut material = template.clone();
-            material.extension.params.swell_edge_length = ring_step(ring);
-            water_materials.add(material)
-        })
-        .collect();
+    template.extension.params.swell_edge_length = ring_step(0);
+    let material = water_materials.add(template);
     commands.insert_resource(WaterSurface {
-        material: ring_materials[0].clone(),
-        ring_materials: ring_materials[1..].to_vec(),
+        material: material.clone(),
     });
     commands.insert_resource(FftWaterTextures {
         ready: false,
@@ -1090,7 +1083,7 @@ pub(crate) fn setup_water_surface(
             Sea,
             SeaRing(ring),
             Transform::from_xyz(0.0, sea_state.sea_level, 0.0),
-            MeshMaterial3d(ring_materials[ring as usize].clone()),
+            MeshMaterial3d(material.clone()),
             NotShadowCaster,
         );
         if ring == 0 {
@@ -1188,6 +1181,7 @@ pub fn flip_material_flag(
 mod tests {
     use super::*;
     use crate::ocean::drive_sea_level;
+    use bevy::render::mesh::VertexAttributeValues;
     use bevy::time::TimeUpdateStrategy;
 
     #[test]
@@ -1908,7 +1902,6 @@ mod tests {
             .insert_resource(SeaState::default())
             .insert_resource(WaterSurface {
                 material: handle.clone(),
-                ring_materials: vec![],
             })
             .insert_resource(materials)
             .add_systems(Update, (drive_sea_level, sync_water_params));
@@ -1959,7 +1952,6 @@ mod tests {
             })
             .insert_resource(WaterSurface {
                 material: handle.clone(),
-                ring_materials: vec![],
             })
             .insert_resource(materials)
             .add_systems(Update, sync_water_params);
@@ -1985,7 +1977,6 @@ mod tests {
         });
         let surface = WaterSurface {
             material: handle.clone(),
-            ring_materials: vec![],
         };
         flip_material_flag(Some(&surface), &mut materials, "Water detail", |ext| {
             &mut ext.detail
@@ -2007,7 +1998,6 @@ mod tests {
             .insert_resource(SeaState::default())
             .insert_resource(WaterSurface {
                 material: handle.clone(),
-                ring_materials: vec![],
             })
             .insert_resource(materials)
             .add_systems(Update, sync_water_params);
@@ -2045,7 +2035,6 @@ mod tests {
             })
             .insert_resource(WaterSurface {
                 material: handle.clone(),
-                ring_materials: vec![],
             })
             .insert_resource(FftWaterTextures {
                 ready: false,
@@ -2083,7 +2072,6 @@ mod tests {
             })
             .insert_resource(WaterSurface {
                 material: handle.clone(),
-                ring_materials: vec![],
             })
             .insert_resource(materials)
             .add_systems(Update, (drive_sea_level, sync_water_params).chain());
@@ -2116,19 +2104,31 @@ mod tests {
             .all()
             .cloned()
             .collect();
-        assert_eq!(handles.len(), CLIPMAP_RINGS as usize);
-        let unique: std::collections::HashSet<_> = handles.iter().collect();
         assert_eq!(
-            unique.len(),
             handles.len(),
-            "each ring owns its own material"
+            1,
+            "all clipmap rings share one material"
         );
         let materials = app.world().resource::<Assets<WaterMaterial>>();
-        for (ring, handle) in handles.iter().enumerate() {
-            let material = materials.get(handle).expect("the ring material");
+        let material = materials.get(&handles[0]).expect("the shared ocean material");
+        assert!(
+            (material.extension.params.swell_edge_length - ring_step(0)).abs() < 1.0e-6,
+            "the shared material falls back to the finest vertex spacing"
+        );
+        for ring in 0..CLIPMAP_RINGS {
+            let mesh = build_water_clipmap_ring(ring, IVec2::ZERO);
+            let VertexAttributeValues::Float32x2(steps) =
+                mesh.attribute(Mesh::ATTRIBUTE_UV_1).expect("a ring step per vertex")
+            else {
+                panic!("ring {ring} must store its step as two floats");
+            };
+            assert_eq!(
+                steps.len(),
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().len(),
+                "ring {ring} carries a step for every vertex"
+            );
             assert!(
-                (material.extension.params.swell_edge_length - ring_step(ring as u32)).abs()
-                    < 1.0e-6,
+                (steps[0][0] - ring_step(ring)).abs() < 1.0e-6,
                 "ring {ring} must damp swells at its own vertex spacing"
             );
         }
@@ -2171,7 +2171,6 @@ mod tests {
     fn every_ring_material_follows_the_sea_state() {
         let mut materials = Assets::<WaterMaterial>::default();
         let near = materials.add(WaterMaterial::default());
-        let far = materials.add(WaterMaterial::default());
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(TimeUpdateStrategy::ManualDuration(
@@ -2183,7 +2182,6 @@ mod tests {
             })
             .insert_resource(WaterSurface {
                 material: near.clone(),
-                ring_materials: vec![far.clone()],
             })
             .insert_resource(materials)
             .add_systems(Update, sync_water_params);
@@ -2191,28 +2189,22 @@ mod tests {
 
         {
             let materials = app.world().resource::<Assets<WaterMaterial>>();
-            for handle in [&near, &far] {
-                assert!(
-                    (materials.get(handle).unwrap().extension.params.refraction - 0.9).abs()
-                        < 1.0e-6,
-                    "the coarse rings must not freeze while the sea animates"
-                );
-            }
+            assert!(
+                (materials.get(&near).unwrap().extension.params.refraction - 0.9).abs() < 1.0e-6,
+                "the coarse rings must not freeze while the sea animates"
+            );
         }
 
         let toggled = WaterSurface {
             material: near.clone(),
-            ring_materials: vec![far.clone()],
         };
         let mut materials = app.world_mut().resource_mut::<Assets<WaterMaterial>>();
         flip_material_flag(Some(&toggled), &mut materials, "Water detail", |ext| {
             &mut ext.detail
         });
-        for handle in [&near, &far] {
-            assert!(
-                !materials.get(handle).unwrap().extension.detail,
-                "a console toggle flips every ring, not just the first"
-            );
-        }
+        assert!(
+            !materials.get(&near).unwrap().extension.detail,
+            "a console toggle flips every ring, not just the first"
+        );
     }
 }

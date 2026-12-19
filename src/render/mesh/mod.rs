@@ -74,6 +74,7 @@ pub(crate) fn build_water_clipmap_ring(ring: u32, offset: IVec2) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();
     let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut steps: Vec<[f32; 2]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     for j in 0..side {
         for i in 0..side {
@@ -87,6 +88,7 @@ pub(crate) fn build_water_clipmap_ring(ring: u32, offset: IVec2) -> Mesh {
                 i as f32 / CLIPMAP_RING_CELLS as f32,
                 j as f32 / CLIPMAP_RING_CELLS as f32,
             ]);
+            steps.push([step, 0.0]);
         }
     }
     let vertex = |i: u32, j: u32| -> u32 { j * side + i };
@@ -129,6 +131,7 @@ pub(crate) fn build_water_clipmap_ring(ring: u32, offset: IVec2) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, steps);
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }

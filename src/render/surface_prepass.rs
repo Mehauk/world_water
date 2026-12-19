@@ -24,6 +24,9 @@ use bevy::{
 
 use bevy_shader_kit::{PostProcessExtraBindGroup, install_shader_override};
 
+use crate::ocean::SeaState;
+use crate::render::prepass::prepass_size;
+use crate::ocean::quality::WaterQualityConfig;
 use crate::render::{SURFACE_PREPASS_SHADER, UnderwaterPostProcess, WaterMaterial, WaterSurface};
 
 const SURFACE_PREPASS_SOURCE: &str = include_str!("../shaders/water/surface_prepass.wesl");
@@ -102,16 +105,18 @@ fn init_prepass_target(
     mut images: ResMut<Assets<Image>>,
     mut state: ResMut<WaterPrepassState>,
     windows: Query<&Window>,
+    quality: Res<WaterQualityConfig>,
 ) {
-    let size = windows
+    let viewport = windows
         .iter()
         .next()
         .map(|window| window.resolution.physical_size())
         .unwrap_or(UVec2::new(1, 1));
+    let size = prepass_size(viewport, quality.prepass_scale);
     let mut image = Image::new_uninit(
         Extent3d {
-            width: size.x.max(1),
-            height: size.y.max(1),
+            width: size.x,
+            height: size.y,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
@@ -211,14 +216,17 @@ fn sync_prepass_materials(
     }
 }
 
+const PREPASS_WARM_BAND: f32 = 8.0;
+
 fn sync_prepass_cameras(
     mut commands: Commands,
     mut state: ResMut<WaterPrepassState>,
+    sea: Res<SeaState>,
     mains: Query<
-        (Entity, &Camera, &GlobalTransform, &Projection),
+        (Entity, &Camera, &GlobalTransform, &Projection, &UnderwaterPostProcess),
         (With<UnderwaterPostProcess>, Without<WaterPrepassCamera>),
     >,
-    mut prepass: Query<(&mut Transform, &mut Projection), With<WaterPrepassCamera>>,
+    mut prepass: Query<(&mut Camera, &mut Transform, &mut Projection), With<WaterPrepassCamera>>,
 ) {
     let stale: Vec<(Entity, Entity)> = state
         .cameras
@@ -230,13 +238,16 @@ fn sync_prepass_cameras(
         commands.entity(entity).despawn();
         state.cameras.remove(&main);
     }
-    for (main, camera, transform, projection) in &mains {
+    for (main, camera, transform, projection, post) in &mains {
+        let near_surface = transform.translation().y < sea.sea_level + PREPASS_WARM_BAND;
+        let active = post.enabled > 0 || near_surface;
         let Some(&entity) = state.cameras.get(&main) else {
             let spawned = commands
                 .spawn((
                     Name::new("Water Surface Prepass Camera"),
                     Camera3d::default(),
                     Camera {
+                        is_active: active,
                         order: camera.order - 1,
                         clear_color: ClearColorConfig::Custom(Color::srgba(0.0, 0.0, 0.0, 0.0)),
                         ..default()
@@ -254,10 +265,13 @@ fn sync_prepass_cameras(
             state.cameras.insert(main, spawned);
             continue;
         };
-        let Ok((mut prepass_transform, mut prepass_projection)) = prepass.get_mut(entity) else {
+        let Ok((mut prepass_camera, mut prepass_transform, mut prepass_projection)) =
+            prepass.get_mut(entity)
+        else {
             continue;
         };
         let (_, rotation, translation) = transform.to_scale_rotation_translation();
+        prepass_camera.is_active = active;
         prepass_transform.translation = translation;
         prepass_transform.rotation = rotation;
         *prepass_projection = (*projection).clone();
@@ -268,14 +282,12 @@ fn resize_prepass_target(
     mut images: ResMut<Assets<Image>>,
     state: Res<WaterPrepassState>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    quality: Res<WaterQualityConfig>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
-    let want = UVec2::new(
-        window.resolution.physical_width().max(1),
-        window.resolution.physical_height().max(1),
-    );
+    let want = prepass_size(window.resolution.physical_size(), quality.prepass_scale);
     let Some(mut image) = images.get_mut(&state.image) else {
         return;
     };

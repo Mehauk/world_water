@@ -30,11 +30,16 @@ fn water_surface_shape(
     mesh_normal: vec3<f32>,
     chute: vec2<f32>,
     profile: vec4<f32>,
+    mesh_edge: f32,
 ) -> WaterSurfaceShape {
     let swell_rest = rest;
     let ground_rest = terrain_height_at(swell_rest);
     let flood_rest = flood_depth_at(swell_rest);
     let ocean_body = water.ocean_body > 0.5;
+    var edge_len = water.swell_edge_length;
+    if (ocean_body && mesh_edge > 0.0) {
+        edge_len = mesh_edge;
+    }
     var follows_mesh = false;
     if (!ocean_body && water.body_follows_mesh > 0.5) {
         follows_mesh = true;
@@ -57,13 +62,13 @@ fn water_surface_shape(
     var wave_normal = vec3<f32>(0.0, 1.0, 0.0);
     @if(WATER_FFT) {
         let fft_dist = length(swell_rest - view.world_position.xz);
-        disp = fft_vertex_displacement(swell_rest, water.time, fft_dist, water.swell_edge_length);
-        wave_normal = fft_vertex_normal(swell_rest, water.time, fft_dist, water.swell_edge_length);
+        disp = fft_vertex_displacement(swell_rest, water.time, fft_dist, edge_len);
+        wave_normal = fft_vertex_normal(swell_rest, water.time, fft_dist, edge_len);
     }
     @if(!WATER_FFT) {
         let swell_atten = 1.0 - smoothstep(32.0, 60.0, length(swell_rest - view.world_position.xz));
-        disp = swell_offset(swells, swell_rest, water.time, water.swell_edge_length) * swell_atten;
-        wave_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time, water.swell_edge_length), swell_atten));
+        disp = swell_offset(swells, swell_rest, water.time, edge_len) * swell_atten;
+        wave_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time, edge_len), swell_atten));
     }
     if (follows_mesh) {
         disp = disp * water.wave_energy;

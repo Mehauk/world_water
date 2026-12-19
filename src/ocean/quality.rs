@@ -176,6 +176,8 @@ pub fn swe_step_budget(config: &WaterQualityConfig) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use crate::render::prepass::prepass_size;
+
     use super::*;
 
     #[test]
@@ -271,5 +273,19 @@ mod tests {
         assert_eq!(config.prepass_texels(), 1440);
         config.prepass_scale = 0.5;
         assert_eq!(config.prepass_texels(), 720);
+    }
+
+    #[test]
+    fn the_surface_prepass_target_never_collapses() {
+        let config = WaterQualityConfig::tier(WaterQuality::Mobile);
+        assert_eq!(
+            prepass_size(bevy::math::UVec2::new(1920, 1080), config.prepass_scale),
+            bevy::math::UVec2::new(960, 540)
+        );
+        assert_eq!(
+            prepass_size(bevy::math::UVec2::new(1920, 1080), 0.0),
+            bevy::math::UVec2::ONE,
+            "a zero scale must still leave a renderable target"
+        );
     }
 }

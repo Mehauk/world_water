@@ -86,7 +86,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     var chute = vec2<f32>(0.0);
     @if(VERTEX_UVS_B) {
-        chute = in.uv_b;
+        if (!ocean_body) {
+            chute = in.uv_b;
+        }
     }
     var profile = vec4<f32>(1.0, 0.0, 0.0, 0.0);
     @if(VERTEX_COLORS) {

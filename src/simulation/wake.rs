@@ -481,7 +481,6 @@ mod tests {
             .insert_resource(materials)
             .insert_resource(WaterSurface {
                 material: handle.clone(),
-                ring_materials: vec![],
             });
         app.world_mut().spawn((
             rig(),
@@ -523,7 +522,6 @@ mod tests {
             .insert_resource(materials)
             .insert_resource(WaterSurface {
                 material: handle.clone(),
-                ring_materials: vec![],
             })
             .init_resource::<WakeField>()
             .add_systems(Update, publish_wakes);

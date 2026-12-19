@@ -173,6 +173,29 @@ fn the_water_vertex_shader_validates_as_wgsl() {
 }
 
 #[test]
+fn each_ring_carries_its_own_step_into_the_vertex_stage() {
+    let vertex = include_str!("../src/shaders/water/water_vertex.wesl");
+    let surface = include_str!("../src/shaders/water/surface.wesl");
+    assert!(
+        vertex.contains("mesh_edge = vertex.uv_b.x;"),
+        "the ring step must reach the vertex stage from the mesh"
+    );
+    assert!(
+        vertex.contains("chute, profile, mesh_edge)"),
+        "the ring step must reach the surface shape"
+    );
+    assert!(
+        surface.contains("if (ocean_body && mesh_edge > 0.0) {"),
+        "the mesh step must replace the shared uniform on the ocean only"
+    );
+    assert_eq!(
+        surface.matches("water.swell_edge_length").count(),
+        1,
+        "the shared uniform survives only as the fallback for body meshes"
+    );
+}
+
+#[test]
 fn the_wetness_library_validates_as_wgsl() {
     let (resolver, _) = shader_tree();
     let source = include_str!("../src/shaders/water/wetness.wesl");

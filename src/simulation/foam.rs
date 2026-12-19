@@ -67,7 +67,6 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .insert_resource(WaterSurface {
                 material: handle.clone(),
-                ring_materials: vec![],
             })
             .insert_resource(water_materials)
             .insert_resource(Assets::<Image>::default())

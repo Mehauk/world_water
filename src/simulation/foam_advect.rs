@@ -609,7 +609,6 @@ mod tests {
             .add(WaterMaterial::default());
         app.insert_resource(WaterSurface {
             material: material.clone(),
-            ring_materials: vec![],
         });
         step(&mut app);
         sync_materials(&mut app);
