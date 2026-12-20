@@ -12,7 +12,7 @@ import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed
 import package::shaders::water::coast::{
     coast, coast_cliff_foam, coast_no_wave, coast_surf_foam, coast_wave,
 };
-import package::shaders::water::detail::{detail, detail_foam, detail_slope};
+import package::shaders::water::detail::{detail, detail_foam, detail_glint_slope, detail_slope};
 import package::shaders::water::dye::{depth_blend, depth_tint, dye, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
@@ -22,7 +22,7 @@ import package::shaders::water::foam::{
 };
 import package::shaders::water::obstacle::obstacle_at;
 import package::shaders::water::obstacle_math::{deflect_flow, rock_foam_edge, rock_pillow_slope, rock_wake_foam, waterfall_spray_widen, waterfall_thickness};
-import package::shaders::water::optics::{finite_radiance, sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
+import package::shaders::water::optics::{finite_radiance, sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, sun_glint, sun_glint_align, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
@@ -37,6 +37,7 @@ const WATER_CONE_RIM_WIDTH: f32 = 0.1;
 const WATER_SKY_GAIN: f32 = 1.0;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 const WATER_SSS_GAIN: f32 = 0.5;
+const WATER_GLINT_GATE: f32 = 0.5;
 const FRONT_NORMAL_MIN_FACING: f32 = 0.02;
 const BED_DEPTH_NDC_SKY: f32 = 1.0e-5;
 const WATER_MIRROR_SSR_FLOOR: f32 = 0.01;
@@ -138,6 +139,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
     }
 
+    let glint_footprint = max(length(fwidth(ctx.p.xz)), 0.01);
     ctx.depth = water.optics.max_depth;
     var optical_depth: f32 = water.optics.max_depth;
     var vertical_depth: f32 = water.optics.max_depth;
@@ -385,7 +387,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
                 mirror = mix(mirror, ssr.rgb, ssr.a);
             }
         }
-        out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + (1.0 - mirror_weight) * under_term, out.color.a);
+        var glint = vec3<f32>(0.0);
+        if (sun_glint_align(pbr_input.V, pbr_input.N, water.optics) > WATER_GLINT_GATE) {
+            glint = sun_glint(pbr_input.V, tilt_normal(pbr_input.N, detail_glint_slope(ctx.p.xz, water.time, glint_footprint)), water.optics) * edge_fade;
+        }
+        out.color = vec4<f32>(out.color.rgb + mirror_weight * mirror + glint + (1.0 - mirror_weight) * under_term, out.color.a);
     }
 
     @if(WATER_FOAM) {

@@ -75,6 +75,19 @@ fn sky_reflectance(normal: vec3<f32>, view_dir: vec3<f32>) -> f32 {
     return fresnel_schlick(WATER_F0, max(dot(normal, view_dir), 0.0));
 }
 
+const SUN_GLINT_POWER: f32 = 140.0;
+const SUN_GLINT_GAIN: f32 = 1.0;
+
+fn sun_glint_align(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> f32 {
+    return dot(reflect(-view_dir, normal), optics.sun_direction);
+}
+
+fn sun_glint(view_dir: vec3<f32>, glint_normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
+    let align = max(dot(reflect(-view_dir, glint_normal), optics.sun_direction), 0.0);
+    let facet_fresnel = fresnel_schlick(WATER_F0, max(dot(glint_normal, view_dir), 0.0));
+    return optics.sun_illuminance * SUN_GLINT_GAIN * facet_fresnel * pow(align, SUN_GLINT_POWER);
+}
+
 fn reflection_eye(eye: vec3<f32>, surface: vec3<f32>, view_dir: vec3<f32>, sphere: vec4<f32>, enabled: f32) -> vec3<f32> {
     if (enabled <= 0.5) {
         return view_dir;

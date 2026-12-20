@@ -63,3 +63,15 @@ const DETAIL_FOAM_CEIL: f32 = 1.05;
 fn detail_foam(slope: vec2<f32>) -> f32 {
     return smoothstep(DETAIL_FOAM_FLOOR, DETAIL_FOAM_CEIL, length(slope) * detail.foam_gain);
 }
+
+const DETAIL_GLINT_FREQ: f32 = 2.5;
+const DETAIL_GLINT_STEP: f32 = 0.25;
+const DETAIL_GLINT_TRAVEL: f32 = 1.7;
+const DETAIL_GLINT_GAIN: f32 = 0.7;
+const DETAIL_GLINT_FOOTPRINT: f32 = 2.0;
+
+fn detail_glint_slope(p: vec2<f32>, time: f32, footprint: f32) -> vec2<f32> {
+    let freq = min(DETAIL_GLINT_FREQ, 1.0 / max(footprint * DETAIL_GLINT_FOOTPRINT, 1.0e-3));
+    let travel = detail.drift * time * DETAIL_GLINT_TRAVEL;
+    return noise_gradient(p * freq + travel, DETAIL_GLINT_STEP) * DETAIL_GLINT_GAIN;
+}
