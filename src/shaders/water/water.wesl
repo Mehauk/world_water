@@ -351,7 +351,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             mirror = mix(mirror, ssr.rgb, ssr.a);
         }
         let through = mix(window, mirror, tir) + water.optics.sky_horizon * cone_rim * WATER_CONE_RIM_GAIN;
-        out.color = vec4<f32>(mix(out.color.rgb, through, edge_fade), edge_fade);
+        out.color = vec4<f32>(through, edge_fade);
     }
 
     @if(WATER_OPTICS) {
