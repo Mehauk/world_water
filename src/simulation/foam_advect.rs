@@ -22,7 +22,7 @@ use bevy_shader_kit::compute::{
 use crate::bodies::bake::BakedWaterField;
 use crate::ocean::quality::WaterQualityConfig;
 use crate::ocean::{SeaState, SeaViewer};
-use crate::render::{SwellSet, WaterMaterial, WaterSurface, WorldField};
+use crate::render::{FoamField, SwellSet, WaterMaterial, WaterSurface, WorldField};
 
 pub const FOAM_SIM_SIZE: u32 = 512;
 pub const FOAM_SIM_TEXEL: f32 = 0.5;
@@ -273,9 +273,10 @@ fn sync_foam_materials(
         if extension.foam_advected != live || extension.foam_map != map {
             extension.foam_advected = live;
             extension.foam_map = map.clone();
-            extension.foam_field = WorldField {
+            extension.foam_field = FoamField {
                 bounds_min: state.bounds_min,
                 inv_size: vec2(1.0 / span, 1.0 / span),
+                offset: state.offset,
             };
         }
     }

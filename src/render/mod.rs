@@ -612,6 +612,14 @@ pub fn apply_water_specialization(descriptor: &mut RenderPipelineDescriptor, key
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
+pub struct FoamField {
+    pub bounds_min: Vec2,
+    pub inv_size: Vec2,
+    pub offset: IVec2,
+}
+
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 #[bind_group_data(WaterMaterialKey)]
 pub struct WaterMaterialExt {
@@ -661,7 +669,7 @@ pub struct WaterMaterialExt {
     #[texture(125, sample_type = "float", filterable = false)]
     pub coastal_map: Handle<Image>,
     #[uniform(126)]
-    pub foam_field: WorldField,
+    pub foam_field: FoamField,
     #[texture(127, sample_type = "float", filterable = false)]
     pub foam_map: Handle<Image>,
     #[uniform(128)]

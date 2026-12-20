@@ -96,6 +96,53 @@ fn water_defs(fft: bool, body_foam: bool) -> Vec<(&'static str, bool)> {
 }
 
 #[test]
+fn the_advected_foam_read_wraps_the_grid_offset() {
+    let (resolver, _) = shader_tree();
+    let composed = compose_wesl(&water_blueprint(), &[]);
+    let resolver =
+        resolver.with_overlay("world_water::shaders::composed", composed.source.clone());
+    let defs = water_defs(true, true);
+    let wgsl = transpile_with_defs(&resolver, "world_water", "shaders/composed", &defs, true)
+        .expect("the composed water shader transpiles");
+    assert!(
+        wgsl.contains("foam_field.offset"),
+        "the sim writes foam at cell + offset, so the material read must add the same offset"
+    );
+}
+
+#[test]
+fn the_advected_foam_gate_tests_the_window_not_the_torus() {
+    let source = include_str!("../src/shaders/water/foam_advect.wesl");
+    assert!(
+        source.contains(
+            "if (local.x < -0.5 || local.y < -0.5 || local.x > size.x - 0.5 || local.y > size.y - 0.5)"
+        ),
+        "the outside-grid gate must run on window-relative coords, before the torus offset is added"
+    );
+}
+
+#[test]
+fn the_clear_strips_erase_the_newly_exposed_edge() {
+    let source = include_str!("../src/shaders/water/foam_sim.wesl");
+    assert!(
+        source.contains(
+            "select(foam_sim.offset_x + foam_sim.advance_x, foam_sim.offset_x, foam_sim.advance_x > 0)"
+        ),
+        "a +advance move newly covers texels [offset, offset+advance); the clear must start there"
+    );
+    assert!(
+        source.contains(
+            "select(foam_sim.offset_y + foam_sim.advance_y, foam_sim.offset_y, foam_sim.advance_y > 0)"
+        ),
+        "a +advance move newly covers texels [offset, offset+advance); the clear must start there"
+    );
+    assert!(
+        source.contains("if (cell.x < 0 || cell.y < 0 || cell.x >= size || cell.y >= size)"),
+        "reads outside the window must return empty foam, not alias the far side of the torus"
+    );
+}
+
+#[test]
 fn the_composed_water_fragment_shader_validates_as_wgsl() {
     for (fft, body_foam) in [(false, false), (true, true)] {
         let (resolver, _) = shader_tree();

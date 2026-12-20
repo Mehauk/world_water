@@ -79,6 +79,10 @@ fn foam_texel(cell: vec2<i32>) -> vec2<f32> {
 }
 
 fn foam_at_logical(cell: vec2<i32>) -> vec2<f32> {
+    let size = i32(foam_sim.size);
+    if (cell.x < 0 || cell.y < 0 || cell.x >= size || cell.y >= size) {
+        return vec2<f32>(0.0);
+    }
     return textureLoad(
         foam_prev,
         foam_wrap(cell + vec2<i32>(foam_sim.offset_x, foam_sim.offset_y)),
@@ -188,9 +192,9 @@ fn foam_clear_strips(@builtin(global_invocation_id) gid: vec3<u32>) {
     let size = i32(foam_sim.size);
     let cell = vec2<i32>(i32(gid.x), i32(gid.y));
     let strips_x = min(abs(foam_sim.advance_x), size);
-    let start_x = select(foam_sim.offset_x, foam_sim.offset_x - foam_sim.advance_x, foam_sim.advance_x > 0);
+    let start_x = select(foam_sim.offset_x + foam_sim.advance_x, foam_sim.offset_x, foam_sim.advance_x > 0);
     let strips_y = min(abs(foam_sim.advance_y), size);
-    let start_y = select(foam_sim.offset_y, foam_sim.offset_y - foam_sim.advance_y, foam_sim.advance_y > 0);
+    let start_y = select(foam_sim.offset_y + foam_sim.advance_y, foam_sim.offset_y, foam_sim.advance_y > 0);
     if (!foam_in_strip(cell.x, start_x, strips_x) && !foam_in_strip(cell.y, start_y, strips_y)) {
         return;
     }
