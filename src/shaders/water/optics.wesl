@@ -9,6 +9,7 @@ import bevy_shader_kit::shaders::optics::refraction::snell_refract;
 import bevy_shader_kit::shaders::optics::scattering::{beer_lambert_in_scatter, schlick_phase};
 import bevy_shader_kit::shaders::sky::sky_eval::sky_radiance;
 import package::shaders::water::optics_types::WaterOptics;
+import package::shaders::water::types::water;
 @if(DEPTH_PREPASS && VIEW_TRANSMISSION_TEXTURE)
 import bevy_pbr::prepass::utils::prepass_depth;
 @if(VIEW_TRANSMISSION_TEXTURE)
@@ -22,6 +23,9 @@ const SKY_HORIZON_POWER: f32 = 1.0;
 const SKY_GLOW_POWER: f32 = 10.0;
 const SKY_GLOW_GAIN: f32 = 1.0;
 const SKY_REFLECTION_MIN_HEIGHT: f32 = 0.12;
+const SKY_MIRROR_SIGMA: f32 = 0.3;
+const SKY_SECOND_BOUNCE_GAIN: f32 = 0.45;
+const SKY_DIP_FULL: f32 = 0.25;
 const SKY_DOWN_HORIZON_WEIGHT: f32 = 0.7;
 const SKY_DOWN_GAIN: f32 = 0.9;
 
@@ -54,14 +58,20 @@ fn water_volume_in_scatter(
     );
 }
 
-fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
-    var ray = reflect(-view_dir, normal);
-    if (ray.y < 0.0) {
-        ray = normalize(vec3<f32>(ray.x, SKY_REFLECTION_MIN_HEIGHT, ray.z));
+fn sky_facet(ray: vec3<f32>, optics: WaterOptics, glow_tint: vec3<f32>) -> vec3<f32> {
+    if (ray.y > 0.0) {
+        return sky_radiance(
+            ray,
+            optics.sky_zenith,
+            optics.sky_horizon,
+            optics.sun_direction,
+            glow_tint,
+            SKY_HORIZON_POWER,
+            SKY_GLOW_POWER,
+        );
     }
-    let glow_tint = optics.sun_illuminance * SKY_GLOW_GAIN;
-    return sky_radiance(
-        ray,
+    let grazing = sky_radiance(
+        normalize(vec3<f32>(ray.x, SKY_REFLECTION_MIN_HEIGHT, ray.z)),
         optics.sky_zenith,
         optics.sky_horizon,
         optics.sun_direction,
@@ -69,6 +79,18 @@ fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -
         SKY_HORIZON_POWER,
         SKY_GLOW_POWER,
     );
+    let dip = smoothstep(0.0, SKY_DIP_FULL, -ray.y);
+    return mix(grazing, sky_downwelling(optics) * SKY_SECOND_BOUNCE_GAIN, dip);
+}
+
+fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
+    let ray = reflect(-view_dir, normal);
+    let glow_tint = optics.sun_illuminance * SKY_GLOW_GAIN;
+    let spread = SKY_MIRROR_SIGMA * (0.5 + water.wave_energy);
+    let along = sqrt(max(1.0 - spread * spread, 0.0));
+    let upper = normalize(ray * along + vec3<f32>(0.0, spread, 0.0));
+    let lower = normalize(ray * along - vec3<f32>(0.0, spread, 0.0));
+    return 0.5 * (sky_facet(upper, optics, glow_tint) + sky_facet(lower, optics, glow_tint));
 }
 
 fn sky_reflectance(normal: vec3<f32>, view_dir: vec3<f32>) -> f32 {
