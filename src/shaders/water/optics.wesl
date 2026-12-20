@@ -26,6 +26,9 @@ const SKY_REFLECTION_MIN_HEIGHT: f32 = 0.12;
 const SKY_MIRROR_SIGMA: f32 = 0.3;
 const SKY_SECOND_BOUNCE_GAIN: f32 = 0.45;
 const SKY_DIP_FULL: f32 = 0.25;
+const SKY_WINDOW_SIGMA: f32 = 0.26;
+const SKY_WINDOW_SUN_GAIN: f32 = 0.55;
+const WINDOW_TIR_SIGMA: f32 = 0.22;
 const SKY_DOWN_HORIZON_WEIGHT: f32 = 0.7;
 const SKY_DOWN_GAIN: f32 = 0.9;
 
@@ -130,9 +133,28 @@ fn water_internal_fresnel(ndv: f32, cos_t: f32, eta: f32) -> f32 {
     return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
 }
 
-fn sky_window(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
-    let ray = snell_refract(view_dir, normal, WATER_IOR);
-    let glow_tint = optics.sun_illuminance * SKY_GLOW_GAIN;
+fn facet_cosines(ndv: f32, spread: f32) -> vec2<f32> {
+    let ci = clamp(ndv, 1.0e-4, 1.0);
+    let st = sqrt(max(1.0 - ci * ci, 0.0));
+    let cd = sqrt(max(1.0 - spread * spread, 0.0));
+    return vec2<f32>(
+        clamp(ci * cd + st * spread, 0.0, 1.0),
+        clamp(ci * cd - st * spread, 0.0, 1.0),
+    );
+}
+
+fn water_internal_fresnel_rough(ndv: f32, eta: f32) -> f32 {
+    let facets = facet_cosines(ndv, WINDOW_TIR_SIGMA * (0.5 + water.wave_energy));
+    let near_k = max(1.0 - eta * eta * (1.0 - facets.x * facets.x), 0.0);
+    let far_k = max(1.0 - eta * eta * (1.0 - facets.y * facets.y), 0.0);
+    return 0.5 * (
+        water_internal_fresnel(facets.x, sqrt(near_k), eta)
+        + water_internal_fresnel(facets.y, sqrt(far_k), eta)
+    );
+}
+
+fn sky_window_facet(ray: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
+    let glow_tint = optics.sun_illuminance * SKY_WINDOW_SUN_GAIN;
     return sky_radiance(
         ray,
         optics.sky_zenith,
@@ -141,6 +163,22 @@ fn sky_window(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> ve
         glow_tint,
         SKY_HORIZON_POWER,
         SKY_GLOW_POWER,
+    );
+}
+
+fn sky_window(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
+    let ray = snell_refract(view_dir, normal, WATER_IOR);
+    let spread = SKY_WINDOW_SIGMA * (0.5 + water.wave_energy);
+    let along = sqrt(max(1.0 - spread * spread, 0.0));
+    let helper = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(ray.y) < 0.9);
+    let axis_a = normalize(cross(ray, helper));
+    let axis_b = cross(ray, axis_a);
+    let stem = ray * along;
+    return 0.25 * (
+        sky_window_facet(normalize(stem + axis_a * spread), optics)
+        + sky_window_facet(normalize(stem - axis_a * spread), optics)
+        + sky_window_facet(normalize(stem + axis_b * spread), optics)
+        + sky_window_facet(normalize(stem - axis_b * spread), optics)
     );
 }
 

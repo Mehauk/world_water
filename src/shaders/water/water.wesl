@@ -22,7 +22,7 @@ import package::shaders::water::foam::{
 };
 import package::shaders::water::obstacle::obstacle_at;
 import package::shaders::water::obstacle_math::{deflect_flow, rock_foam_edge, rock_pillow_slope, rock_wake_foam, waterfall_spray_widen, waterfall_thickness};
-import package::shaders::water::optics::{finite_radiance, sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, sun_glint, sun_glint_align, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
+import package::shaders::water::optics::{finite_radiance, sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, sun_glint, sun_glint_align, underwater_reflection, water_internal_fresnel_rough, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
@@ -191,7 +191,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         let k = 1.0 - eta * eta * (1.0 - ndv * ndv);
         let near_critical = exp(-max(k, 0.0) / WATER_CONE_RIM_WIDTH);
         cone_rim = 4.0 * near_critical * (1.0 - near_critical);
-        tir = water_internal_fresnel(ndv, sqrt(max(k, 0.0)), eta);
+        tir = water_internal_fresnel_rough(ndv, eta);
         if (k > 0.0) {
             pbr_input.material.ior = 1.0 / eta;
         }
