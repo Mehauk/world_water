@@ -12,6 +12,8 @@ const CURTAIN_SPEED: f32 = 3.5;
 const BOIL_FREQ: f32 = 1.7;
 const BOIL_SPEED: f32 = 2.4;
 const BOIL_FROTH: f32 = 0.8;
+const CURTAIN_DENSITY: f32 = 1.6;
+const CURTAIN_FLOOR: f32 = 0.5;
 
 fn cascade_amount(slope: f32) -> f32 {
     return smoothstep(CASCADE_FLOOR, CASCADE_CEIL, slope);
@@ -23,7 +25,8 @@ fn curtain_foam(chute: vec2<f32>, time: f32, cascade: f32) -> f32 {
     let filaments = cellular_seams_2d(vec2(chute.x * CURTAIN_FILAMENT_SCALE, scroll * 0.6), CURTAIN_FILAMENT_SEAM);
     let streaks = scrolling_fbm_2d(vec2(chute.x * CURTAIN_STREAK_SCALE, scroll * 0.35), time * 0.8);
     let curtain = clamp(sheet * 0.5 + filaments * 0.3 + streaks * 0.4, 0.0, 1.0);
-    return curtain * cascade;
+    let dense = mix(curtain, max(curtain, CURTAIN_FLOOR), CURTAIN_DENSITY - 1.0);
+    return clamp(dense, 0.0, 1.0) * cascade;
 }
 
 fn boil_ripple(chute: vec2<f32>, time: f32, plunge: f32) -> f32 {
