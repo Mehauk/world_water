@@ -182,6 +182,8 @@ fn sky_window(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> ve
     );
 }
 
+const UNDER_GLINT_GAIN: f32 = 0.5;
+
 fn underwater_reflection(view_dir: vec3<f32>, normal: vec3<f32>, column: f32, optics: WaterOptics) -> vec3<f32> {
     let ray = reflect(-view_dir, normal);
     let phase_value = schlick_phase(optics.phase_g, dot(optics.sun_direction, ray));
@@ -190,13 +192,13 @@ fn underwater_reflection(view_dir: vec3<f32>, normal: vec3<f32>, column: f32, op
         optics.absorption,
         column,
         optics.sun_illuminance,
-        optics.ambient_illuminance,
+        max(optics.ambient_illuminance, sky_downwelling(optics)),
         phase_value,
         0.0,
     );
     let depth_shade = 0.5 + 0.5 * smoothstep(-1.0, 0.2, ray.y);
     let glint = pow(max(dot(ray, optics.sun_direction), 0.0), SKY_GLOW_POWER);
-    let sun = optics.sun_illuminance * (glint * SKY_GLOW_GAIN);
+    let sun = optics.sun_illuminance * (glint * SKY_GLOW_GAIN * UNDER_GLINT_GAIN);
     return scatter * depth_shade + sun * depth_shade;
 }
 
