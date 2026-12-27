@@ -11,7 +11,7 @@ use crate::ocean::SeaState;
 pub const ROCK_WET_SHADER: &str = "embedded://world_water/shaders/water/rock_wet.wesl";
 
 pub const ROCK_CAPILLARY_CREEP: f32 = 0.35;
-pub const ROCK_WET_FEATHER: f32 = 0.25;
+pub const ROCK_WET_FEATHER: f32 = 0.45;
 pub const ROCK_SEA_TIDE: f32 = 1.0;
 pub const ROCK_INLAND_TIDE: f32 = 0.0;
 
