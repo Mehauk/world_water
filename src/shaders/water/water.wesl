@@ -176,7 +176,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
         optical_depth = clamp(distance(ctx.p, bed_world), 0.0, water.optics.max_depth);
         vertical_depth = clamp(min(ctx.p.y - bed_world.y, geo_depth), 0.0, water.optics.max_depth);
-        ctx.depth = select(max(-surface_view_z, 0.0), optical_depth, front);
+        ctx.depth = optical_depth;
     }
     @if(WATER_COAST) {
         edge_fade = edge_fade * smoothstep(0.0, coast_feather, geo_depth);
