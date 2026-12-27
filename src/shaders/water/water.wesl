@@ -38,6 +38,10 @@ const WATER_SKY_GAIN: f32 = 1.1;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 const WATER_SSS_GAIN: f32 = 0.5;
 const WATER_GLINT_GATE: f32 = 0.5;
+const WATER_BREAK_GRAD_NEAR: f32 = 0.6;
+const WATER_BREAK_GRAD_FAR: f32 = 2.0;
+const WATER_BREAK_SWELL_NEAR: f32 = 0.02;
+const WATER_BREAK_SWELL_FAR: f32 = 0.25;
 const FRONT_NORMAL_MIN_FACING: f32 = 0.02;
 const BED_DEPTH_NDC_SKY: f32 = 1.0e-5;
 const WATER_MIRROR_SSR_FLOOR: f32 = 0.01;
@@ -234,6 +238,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     @if(WATER_FOAM) {
         let foam_flow = sea_foam_flow(detail.drift);
         let pixel_footprint = max(length(fwidth(ctx.p.xz)), 0.01);
+        let bed_break = smoothstep(WATER_BREAK_GRAD_NEAR, WATER_BREAK_GRAD_FAR, fwidth(optical_depth));
         var shore_edge = shore_edge_mask(vertical_depth, water.foam_width);
         @if(WATER_COAST) {
             shore_edge = shore_edge * shore_foam_lip(vertical_depth);
@@ -268,12 +273,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             advected_aeration = advected.y;
         }
         ctx.pattern = 0.0;
-        var foam_any = ctx.shore_edge > 0.0 || ctx.crest_edge > 0.0 || ctx.river_edge > 0.0 || ctx.obstacle_edge > 0.0 || ctx.advected_foam > 0.0;
+        var foam_any = ctx.shore_edge > 0.0 || ctx.crest_edge > 0.0 || ctx.river_edge > 0.0 || ctx.obstacle_edge > 0.0 || ctx.advected_foam > 0.0 || bed_break > 0.0;
         @if(WATER_COAST) {
             foam_any = foam_any || open_coast;
         }
         if (foam_any) {
             ctx.pattern = foam_lace(ctx.p.xz, foam_flow, water.time, pixel_footprint);
+        }
+        if (bed_break > 0.0) {
+            let swell_gate = 0.25 + 0.75 * smoothstep(WATER_BREAK_SWELL_NEAR, WATER_BREAK_SWELL_FAR, swell_tilt);
+            ctx.obstacle_edge = max(ctx.obstacle_edge, bed_break * swell_gate * (0.55 + 0.45 * ctx.pattern));
         }
         @if(WATER_COAST) {
             if (open_coast) {
