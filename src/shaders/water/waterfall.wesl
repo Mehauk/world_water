@@ -6,12 +6,12 @@ const CASCADE_CEIL: f32 = 0.95;
 const CURTAIN_U_SCALE: f32 = 2.4;
 const CURTAIN_V_SCALE: f32 = 0.8;
 const CURTAIN_FILAMENT_SCALE: f32 = 8.0;
-const CURTAIN_FILAMENT_SEAM: f32 = 0.35;
+const CURTAIN_FILAMENT_SEAM: f32 = 0.3;
 const CURTAIN_STREAK_SCALE: f32 = 3.5;
 const CURTAIN_SPEED: f32 = 0.75;
 const BOIL_FREQ: f32 = 1.7;
 const BOIL_SPEED: f32 = 2.4;
-const BOIL_FROTH: f32 = 0.8;
+const BOIL_FROTH: f32 = 0.85;
 const CURTAIN_DENSITY: f32 = 1.25;
 const CURTAIN_FLOOR: f32 = 0.15;
 
