@@ -454,7 +454,7 @@ impl Default for FftWaterParams {
             chop_fade_start: CHOP_FADE.0,
             chop_fade_end: CHOP_FADE.1,
             whitecap_threshold: 0.45,
-            whitecap_gain: 1.0,
+            whitecap_gain: 1.3,
             frames: FFT_FRAMES,
             pad0: 0,
         }
