@@ -292,10 +292,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
         if (follows) {
             let cascade = cascade_amount(profile.y);
-            if (cascade > 0.0) {
-                let curtain = curtain_foam(chute, water.time, cascade);
+            let aeration = max(cascade, smoothstep(0.05, 0.3, profile.z));
+            if (aeration > 0.0) {
+                let curtain = curtain_foam(chute, water.time, aeration);
                 ctx.foam = clamp(max(ctx.foam, curtain), 0.0, 1.0);
-                ctx.veil = clamp(max(ctx.veil, curtain * cascade), 0.0, 1.0);
+                ctx.veil = clamp(max(ctx.veil, curtain * aeration), 0.0, 1.0);
             }
             if (profile.w > 0.0) {
                 ctx.foam = clamp(ctx.foam + boil_froth(profile.w), 0.0, 1.0);
