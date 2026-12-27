@@ -67,7 +67,7 @@ fn detail_foam(slope: vec2<f32>) -> f32 {
 const DETAIL_GLINT_FREQ: f32 = 2.5;
 const DETAIL_GLINT_STEP: f32 = 0.25;
 const DETAIL_GLINT_TRAVEL: f32 = 1.7;
-const DETAIL_GLINT_GAIN: f32 = 1.05;
+const DETAIL_GLINT_GAIN: f32 = 1.7;
 const DETAIL_GLINT_FOOTPRINT: f32 = 2.0;
 
 fn detail_glint_slope(p: vec2<f32>, time: f32, footprint: f32) -> vec2<f32> {
