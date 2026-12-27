@@ -1,6 +1,6 @@
 import package::shaders::water::flood::flood_fade;
 
-const WET_DARKEN: f32 = 0.44;
+const WET_DARKEN: f32 = 0.32;
 const WET_ROUGHNESS: f32 = 0.06;
 const WET_REFLECTANCE: f32 = 0.65;
 
