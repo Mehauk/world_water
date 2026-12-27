@@ -229,7 +229,7 @@ impl Default for WaterParams {
             ripple_normal: 0.55,
             ripple_foam: 0.9,
             wave_energy: 0.35,
-            refraction: 0.35,
+            refraction: 0.42,
             optics: WaterOptics::default(),
             swell_edge_length: 0.0,
             reflection_sphere_on: 0.0,

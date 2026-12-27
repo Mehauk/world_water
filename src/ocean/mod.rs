@@ -146,7 +146,7 @@ impl Default for SeaState {
             detail: WaterDetail::default(),
             dye: WaterDye::default(),
             caustics: WaterCaustics::default(),
-            refraction: 0.35,
+            refraction: 0.42,
             tides_enabled: true,
             swells_enabled: true,
             wetness_enabled: true,
