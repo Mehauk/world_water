@@ -12,8 +12,8 @@ const CURTAIN_SPEED: f32 = 0.75;
 const BOIL_FREQ: f32 = 1.7;
 const BOIL_SPEED: f32 = 2.4;
 const BOIL_FROTH: f32 = 0.8;
-const CURTAIN_DENSITY: f32 = 1.6;
-const CURTAIN_FLOOR: f32 = 0.5;
+const CURTAIN_DENSITY: f32 = 1.25;
+const CURTAIN_FLOOR: f32 = 0.15;
 
 fn cascade_amount(slope: f32) -> f32 {
     return smoothstep(CASCADE_FLOOR, CASCADE_CEIL, slope);
