@@ -4,6 +4,8 @@ import package::shaders::water::swell_types::{SwellSet, swell_height};
 
 const FOAM_SIM_RIVER_FLOOR: f32 = 1.2;
 const FOAM_SIM_RIVER_CEIL: f32 = 3.0;
+const FOAM_SIM_RIVER_GRADE_FLOOR: f32 = 0.12;
+const FOAM_SIM_RIVER_GRADE_CEIL: f32 = 0.45;
 const FOAM_SIM_CHUTE_FLOOR: f32 = 0.15;
 const FOAM_SIM_CHUTE_CEIL: f32 = 0.6;
 const FOAM_SIM_CHUTE_FLOW_FLOOR: f32 = 0.6;
@@ -120,7 +122,8 @@ fn foam_surface_at(world_xz: vec2<f32>) -> f32 {
 fn foam_river_source(world_xz: vec2<f32>, velocity: vec2<f32>) -> f32 {
     let flow = field2d_sample_rgba(foam_flow_map, foam_flow_field, world_xz);
     let speed = length(velocity);
-    let rapid = smoothstep(FOAM_SIM_RIVER_FLOOR, FOAM_SIM_RIVER_CEIL, speed);
+    let breaking = smoothstep(FOAM_SIM_RIVER_GRADE_FLOOR, FOAM_SIM_RIVER_GRADE_CEIL, flow.a);
+    let rapid = smoothstep(FOAM_SIM_RIVER_FLOOR, FOAM_SIM_RIVER_CEIL, speed) * breaking;
     let falling = smoothstep(FOAM_SIM_CHUTE_FLOW_FLOOR, FOAM_SIM_CHUTE_FLOW_CEIL, speed);
     let chute = smoothstep(FOAM_SIM_CHUTE_FLOOR, FOAM_SIM_CHUTE_CEIL, flow.a) * falling;
     return clamp(max(rapid, chute), 0.0, 1.0);
