@@ -11,6 +11,10 @@ const OBSTACLE_BREAK_FLOOR: f32 = 0.3;
 const OBSTACLE_BREAK_GAIN: f32 = 3.0;
 const OBSTACLE_WAKE_SLOPE_GAIN: f32 = 1.2;
 
+fn breaking_proxy(slope_length: f32, steepness: f32, ocean: bool) -> f32 {
+    return slope_length * select(smoothstep(0.05, 0.3, steepness), 1.0, ocean);
+}
+
 fn rock_washes(obs: vec4<f32>, water_y: f32) -> bool {
     return obs.w >= water_y - OBSTACLE_SPLASH_REACH;
 }

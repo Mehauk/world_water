@@ -21,7 +21,7 @@ import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, crest_foam, foam_lace, foam_normal_bump, foam_surface_mask, foam_subsurface, foam_sun_shade, foam_veil_mix, foam_veil_tint, river_edge_mask, sea_foam_flow, shore_edge_mask, shore_foam_lip,
 };
 import package::shaders::water::obstacle::obstacle_at;
-import package::shaders::water::obstacle_math::{deflect_flow, rock_foam_edge, rock_pillow_slope, rock_wake_foam, waterfall_spray_widen, waterfall_thickness};
+import package::shaders::water::obstacle_math::{breaking_proxy, deflect_flow, rock_foam_edge, rock_pillow_slope, rock_wake_foam, waterfall_spray_widen, waterfall_thickness};
 import package::shaders::water::optics::{finite_radiance, sky_reflectance, sky_reflection, reflection_eye, sky_window, snell_window_scene, ssr_reflection, sun_glint, sun_glint_align, underwater_reflection, water_internal_fresnel_rough, water_volume_in_scatter};
 import package::shaders::water::refract::{bed_world_position, refracted_probe, refracted_scene, refracted_uv, uv_offset};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
@@ -252,7 +252,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             ctx.obstacle_edge = max(ctx.obstacle_edge, body_contact_mask(body_distance));
         }
         @if(WATER_ROCKS) {
-            let rock_crest = length(ctx.slope);
+            let rock_crest = breaking_proxy(length(ctx.slope), profile.z, ocean_body);
             ctx.obstacle_edge = max(ctx.obstacle_edge, rock_foam_edge(rock, rock_crest, ctx.p.y));
             ctx.obstacle_edge = max(ctx.obstacle_edge, rock_wake_foam(rock, foam_flow, ctx.p.y, rock_crest));
         }
@@ -301,7 +301,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
                 ctx.veil = clamp(ctx.veil + profile.w, 0.0, 1.0);
             }
             @if(WATER_ROCKS) {
-                let widen = waterfall_spray_widen(rock, ctx.p.y, length(ctx.slope));
+                let widen = waterfall_spray_widen(rock, ctx.p.y, breaking_proxy(length(ctx.slope), profile.z, ocean_body));
                 if (widen > 0.0) {
                     let splash = curtain_foam(chute, water.time, widen);
                     ctx.foam = clamp(max(ctx.foam, splash), 0.0, 1.0);
