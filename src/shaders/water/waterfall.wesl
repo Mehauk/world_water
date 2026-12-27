@@ -3,12 +3,12 @@ import bevy_shader_kit::shaders::noise::fbm2d::scrolling_fbm_2d;
 
 const CASCADE_FLOOR: f32 = 0.45;
 const CASCADE_CEIL: f32 = 0.95;
-const CURTAIN_U_SCALE: f32 = 0.8;
-const CURTAIN_V_SCALE: f32 = 0.15;
-const CURTAIN_FILAMENT_SCALE: f32 = 3.0;
+const CURTAIN_U_SCALE: f32 = 2.4;
+const CURTAIN_V_SCALE: f32 = 0.8;
+const CURTAIN_FILAMENT_SCALE: f32 = 8.0;
 const CURTAIN_FILAMENT_SEAM: f32 = 0.35;
-const CURTAIN_STREAK_SCALE: f32 = 1.7;
-const CURTAIN_SPEED: f32 = 3.5;
+const CURTAIN_STREAK_SCALE: f32 = 3.5;
+const CURTAIN_SPEED: f32 = 0.75;
 const BOIL_FREQ: f32 = 1.7;
 const BOIL_SPEED: f32 = 2.4;
 const BOIL_FROTH: f32 = 0.8;
@@ -20,9 +20,9 @@ fn cascade_amount(slope: f32) -> f32 {
 }
 
 fn curtain_foam(chute: vec2<f32>, time: f32, cascade: f32) -> f32 {
-    let scroll = chute.y - time * (1.0 + CURTAIN_SPEED * cascade);
+    let scroll = chute.y - time * (0.25 + CURTAIN_SPEED * cascade);
     let sheet = scrolling_fbm_2d(vec2(chute.x * CURTAIN_U_SCALE, scroll * CURTAIN_V_SCALE), time * 0.5);
-    let filaments = cellular_seams_2d(vec2(chute.x * CURTAIN_FILAMENT_SCALE, scroll * 0.6), CURTAIN_FILAMENT_SEAM);
+    let filaments = cellular_seams_2d(vec2(chute.x * CURTAIN_FILAMENT_SCALE, scroll * 3.0), CURTAIN_FILAMENT_SEAM);
     let streaks = scrolling_fbm_2d(vec2(chute.x * CURTAIN_STREAK_SCALE, scroll * 0.35), time * 0.8);
     let curtain = clamp(sheet * 0.5 + filaments * 0.3 + streaks * 0.4, 0.0, 1.0);
     let dense = mix(curtain, max(curtain, CURTAIN_FLOOR), CURTAIN_DENSITY - 1.0);
