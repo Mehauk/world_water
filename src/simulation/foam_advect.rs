@@ -31,9 +31,9 @@ pub const FOAM_SIM_SHADER_PATH: &str = "embedded://world_water/shaders/water/foa
 const FOAM_FORMAT: TextureFormat = TextureFormat::Rg16Float;
 const FLOW_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 const FOAM_WORKGROUP: u32 = 8;
-const FOAM_DECAY: f32 = 0.35;
+const FOAM_DECAY: f32 = 0.6;
 const FOAM_AERATION_DECAY: f32 = 0.12;
-const FOAM_DIFFUSE: f32 = 0.08;
+const FOAM_DIFFUSE: f32 = 0.03;
 const FOAM_RIVER_GAIN: f32 = 0.6;
 const FOAM_MAX_DT: f32 = 0.1;
 

@@ -3,11 +3,13 @@ const OBSTACLE_FOAM_CALM: f32 = 0.18;
 const OBSTACLE_SPLASH_REACH: f32 = 0.5;
 const OBSTACLE_DEFLECT_BAND: f32 = 1.5;
 const OBSTACLE_FLANK_GAIN: f32 = 0.35;
-const OBSTACLE_WAKE_REACH: f32 = 3.0;
-const OBSTACLE_WAKE_GAIN: f32 = 0.5;
+const OBSTACLE_WAKE_REACH: f32 = 1.6;
 const OBSTACLE_PILLOW_REACH: f32 = 1.6;
 const OBSTACLE_PILLOW_GAIN: f32 = 0.08;
 const OBSTACLE_GRAVITY: f32 = 9.81;
+const OBSTACLE_BREAK_FLOOR: f32 = 0.3;
+const OBSTACLE_BREAK_GAIN: f32 = 3.0;
+const OBSTACLE_WAKE_SLOPE_GAIN: f32 = 1.2;
 
 fn rock_washes(obs: vec4<f32>, water_y: f32) -> bool {
     return obs.w >= water_y - OBSTACLE_SPLASH_REACH;
@@ -27,8 +29,12 @@ fn rock_break_foam(obs: vec4<f32>, surge: f32, water_y: f32) -> f32 {
     return clamp(rock_foam_ring(obs) * surge, 0.0, 1.0);
 }
 
-fn rock_foam_edge(obs: vec4<f32>, flow_speed: f32, crest: f32, water_y: f32) -> f32 {
-    return rock_break_foam(obs, OBSTACLE_FOAM_CALM + max(flow_speed, crest), water_y);
+fn rock_break_surge(crest: f32) -> f32 {
+    return OBSTACLE_FOAM_CALM + max(crest - OBSTACLE_BREAK_FLOOR, 0.0) * OBSTACLE_BREAK_GAIN;
+}
+
+fn rock_foam_edge(obs: vec4<f32>, crest: f32, water_y: f32) -> f32 {
+    return rock_break_foam(obs, rock_break_surge(crest), water_y);
 }
 
 fn deflect_flow(velocity: vec2<f32>, obs: vec4<f32>) -> vec2<f32> {
@@ -47,7 +53,7 @@ fn deflect_flow(velocity: vec2<f32>, obs: vec4<f32>) -> vec2<f32> {
     return deflected * (1.0 + OBSTACLE_FLANK_GAIN * flank * mask);
 }
 
-fn rock_wake_foam(obs: vec4<f32>, velocity: vec2<f32>, water_y: f32) -> f32 {
+fn rock_wake_foam(obs: vec4<f32>, velocity: vec2<f32>, water_y: f32, crest: f32) -> f32 {
     if (obs.x < 0.0 || obs.x > OBSTACLE_WAKE_REACH) {
         return 0.0;
     }
@@ -63,7 +69,7 @@ fn rock_wake_foam(obs: vec4<f32>, velocity: vec2<f32>, water_y: f32) -> f32 {
         return 0.0;
     }
     let plume = (1.0 - smoothstep(0.0, OBSTACLE_WAKE_REACH, obs.x)) * smoothstep(0.2, 0.9, lee);
-    return clamp(plume * speed * OBSTACLE_WAKE_GAIN, 0.0, 1.0);
+    return clamp(plume * max(crest - OBSTACLE_BREAK_FLOOR, 0.0) * OBSTACLE_WAKE_SLOPE_GAIN, 0.0, 1.0);
 }
 
 fn rock_pillow_slope(obs: vec4<f32>, velocity: vec2<f32>) -> vec2<f32> {

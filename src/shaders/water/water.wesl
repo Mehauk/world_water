@@ -252,8 +252,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             ctx.obstacle_edge = max(ctx.obstacle_edge, body_contact_mask(body_distance));
         }
         @if(WATER_ROCKS) {
-            ctx.obstacle_edge = max(ctx.obstacle_edge, rock_foam_edge(rock, length(foam_flow), length(ctx.slope), ctx.p.y));
-            ctx.obstacle_edge = max(ctx.obstacle_edge, rock_wake_foam(rock, foam_flow, ctx.p.y));
+            let rock_crest = length(ctx.slope);
+            ctx.obstacle_edge = max(ctx.obstacle_edge, rock_foam_edge(rock, rock_crest, ctx.p.y));
+            ctx.obstacle_edge = max(ctx.obstacle_edge, rock_wake_foam(rock, foam_flow, ctx.p.y, rock_crest));
         }
         ctx.river_edge = 0.0;
         if (!ocean_body) {

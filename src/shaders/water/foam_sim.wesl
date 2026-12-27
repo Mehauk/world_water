@@ -1,6 +1,6 @@
 import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_rg, field2d_sample_rgba};
-import package::shaders::water::obstacle_math::{deflect_flow, rock_break_foam, rock_wake_foam};
-import package::shaders::water::swell_types::{SwellSet, swell_height};
+import package::shaders::water::obstacle_math::deflect_flow;
+import package::shaders::water::swell_types::SwellSet;
 
 const FOAM_SIM_RIVER_FLOOR: f32 = 1.2;
 const FOAM_SIM_RIVER_CEIL: f32 = 3.0;
@@ -8,7 +8,7 @@ const FOAM_SIM_RIVER_GRADE_FLOOR: f32 = 0.12;
 const FOAM_SIM_RIVER_GRADE_CEIL: f32 = 0.45;
 const FOAM_SIM_CHUTE_FLOOR: f32 = 0.15;
 const FOAM_SIM_CHUTE_CEIL: f32 = 0.6;
-const FOAM_SIM_CHUTE_FLOW_FLOOR: f32 = 0.6;
+const FOAM_SIM_CHUTE_FLOW_FLOOR: f32 = 1.1;
 const FOAM_SIM_CHUTE_FLOW_CEIL: f32 = 1.6;
 const FOAM_SIM_AERATION: f32 = 0.5;
 const FOAM_SIM_DRIFT: vec2<f32> = vec2<f32>(0.05, -0.035);
@@ -58,8 +58,6 @@ var<uniform> foam_obstacle_field: WorldField;
 
 @group(0) @binding(8)
 var foam_obstacle_map: texture_2d<f32>;
-
-const FOAM_SIM_ROCK_GAIN: f32 = 0.8;
 
 fn foam_obstacle_at(world_xz: vec2<f32>) -> vec4<f32> {
     if (foam_sim.rocks < 0.5) {
@@ -115,10 +113,6 @@ fn foam_velocity(world_xz: vec2<f32>) -> vec2<f32> {
     return field2d_sample_rg(foam_flow_map, foam_flow_field, world_xz) + FOAM_SIM_DRIFT;
 }
 
-fn foam_surface_at(world_xz: vec2<f32>) -> f32 {
-    return foam_sim.waterline + swell_height(foam_swells, world_xz, foam_sim.time, foam_sim.edge_len);
-}
-
 fn foam_river_source(world_xz: vec2<f32>, velocity: vec2<f32>) -> f32 {
     let flow = field2d_sample_rgba(foam_flow_map, foam_flow_field, world_xz);
     let speed = length(velocity);
@@ -157,20 +151,7 @@ fn foam_advect_step(@builtin(global_invocation_id) gid: vec3<u32>) {
             * 0.25,
         foam_sim.diffuse,
     );
-    let water_y = foam_surface_at(world);
-    let surge = length(raw_velocity);
-    let rock_source = max(
-        rock_wake_foam(obs, raw_velocity, water_y),
-        rock_break_foam(obs, surge, water_y),
-    );
-    let source = clamp(
-        max(
-            foam_river_source(world, velocity) * foam_sim.river_gain,
-            rock_source * FOAM_SIM_ROCK_GAIN,
-        ),
-        0.0,
-        1.0,
-    );
+    let source = clamp(foam_river_source(world, raw_velocity) * foam_sim.river_gain, 0.0, 1.0);
     let foam = clamp(
         max(spread.x * exp(-foam_sim.decay * foam_sim.dt), source),
         0.0,
