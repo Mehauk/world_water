@@ -413,7 +413,7 @@ pub struct WaterCaustics {
 impl Default for WaterCaustics {
     fn default() -> Self {
         Self {
-            strength: 0.55,
+            strength: 0.7,
             scale: 0.9,
             speed: 0.5,
             sharpness: 6.0,
