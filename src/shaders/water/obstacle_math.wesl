@@ -9,7 +9,7 @@ const OBSTACLE_PILLOW_GAIN: f32 = 0.08;
 const OBSTACLE_GRAVITY: f32 = 9.81;
 const OBSTACLE_BREAK_FLOOR: f32 = 0.3;
 const OBSTACLE_BREAK_GAIN: f32 = 3.8;
-const OBSTACLE_WAKE_SLOPE_GAIN: f32 = 1.2;
+const OBSTACLE_WAKE_SLOPE_GAIN: f32 = 1.5;
 
 fn breaking_proxy(slope_length: f32, steepness: f32, ocean: bool) -> f32 {
     return slope_length * select(smoothstep(0.05, 0.3, steepness), 1.0, ocean);
