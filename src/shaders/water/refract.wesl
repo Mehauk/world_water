@@ -6,8 +6,8 @@ import bevy_pbr::render::mesh_view_bindings::view_transmission_texture;
 @if(VIEW_TRANSMISSION_TEXTURE)
 import bevy_pbr::render::mesh_view_bindings::view_transmission_sampler;
 
-const DISPERSION_RED: f32 = 0.85;
-const DISPERSION_BLUE: f32 = 1.15;
+const DISPERSION_RED: f32 = 0.97;
+const DISPERSION_BLUE: f32 = 1.03;
 
 fn refracted_uv(slope: vec2<f32>, strength: f32, view_z: f32) -> vec2<f32> {
     let side = (view.view_from_world * vec4<f32>(slope.x, 0.0, slope.y, 0.0)).xyz;
