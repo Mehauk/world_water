@@ -34,7 +34,7 @@ fn noise_gradient(p: vec2<f32>, step: f32) -> vec2<f32> {
     return vec2<f32>(dx, dz) / h;
 }
 
-const DETAIL_FINE_WEIGHT: f32 = 0.045;
+const DETAIL_FINE_WEIGHT: f32 = 0.055;
 const DETAIL_FINE_TRAVEL: f32 = 2.6;
 const DETAIL_FINE_FADE_NEAR: f32 = 15.0;
 const DETAIL_FINE_FADE_FAR: f32 = 50.0;
