@@ -57,8 +57,8 @@ fn detail_slope(p: vec2<f32>, time: f32, distance: f32) -> vec2<f32> {
     return slow * slow_fade + fast * fast_fade + fine * fine_fade;
 }
 
-const DETAIL_FOAM_FLOOR: f32 = 0.62;
-const DETAIL_FOAM_CEIL: f32 = 1.05;
+const DETAIL_FOAM_FLOOR: f32 = 0.85;
+const DETAIL_FOAM_CEIL: f32 = 1.4;
 
 fn detail_foam(slope: vec2<f32>) -> f32 {
     return smoothstep(DETAIL_FOAM_FLOOR, DETAIL_FOAM_CEIL, length(slope) * detail.foam_gain);

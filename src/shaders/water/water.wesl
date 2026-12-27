@@ -41,6 +41,8 @@ const WATER_GLINT_GATE: f32 = 0.5;
 const FRONT_NORMAL_MIN_FACING: f32 = 0.02;
 const BED_DEPTH_NDC_SKY: f32 = 1.0e-5;
 const WATER_MIRROR_SSR_FLOOR: f32 = 0.01;
+const WATER_FFT_FOAM_FADE_NEAR: f32 = 0.1;
+const WATER_FFT_FOAM_FADE_FAR: f32 = 0.4;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -243,7 +245,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
         ctx.crest_edge = max(ctx.crest_edge, crest_foam(swell_tilt));
         @if(WATER_FFT) {
-            ctx.crest_edge = max(ctx.crest_edge, ctx.fft_foam);
+            ctx.crest_edge = max(ctx.crest_edge, ctx.fft_foam * (1.0 - smoothstep(WATER_FFT_FOAM_FADE_NEAR, WATER_FFT_FOAM_FADE_FAR, pixel_footprint)));
         }
         ctx.obstacle_edge = wake.w;
         @if(WATER_BODY_FOAM) {

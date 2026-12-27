@@ -934,7 +934,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
     ShaderSlot {
         hook: ShaderHook::FoamEdge,
-        default: "        var shore_edge = shore_edge_mask(vertical_depth, water.foam_width);\n        @if(WATER_COAST) {\n            shore_edge = shore_edge * shore_foam_lip(vertical_depth);\n        }\n        ctx.shore_edge = shore_edge;\n        ctx.crest_edge = ripple_foam_edge(length(ctx.ripple), water.ripple_foam);\n        @if(WATER_DETAIL) {\n            ctx.crest_edge = max(ctx.crest_edge, detail_foam(ctx.detail));\n        }\n        ctx.crest_edge = max(ctx.crest_edge, crest_foam(swell_tilt));\n        @if(WATER_FFT) {\n            ctx.crest_edge = max(ctx.crest_edge, ctx.fft_foam);\n        }\n",
+        default: "        var shore_edge = shore_edge_mask(vertical_depth, water.foam_width);\n        @if(WATER_COAST) {\n            shore_edge = shore_edge * shore_foam_lip(vertical_depth);\n        }\n        ctx.shore_edge = shore_edge;\n        ctx.crest_edge = ripple_foam_edge(length(ctx.ripple), water.ripple_foam);\n        @if(WATER_DETAIL) {\n            ctx.crest_edge = max(ctx.crest_edge, detail_foam(ctx.detail));\n        }\n        ctx.crest_edge = max(ctx.crest_edge, crest_foam(swell_tilt));\n        @if(WATER_FFT) {\n            ctx.crest_edge = max(ctx.crest_edge, ctx.fft_foam * (1.0 - smoothstep(WATER_FFT_FOAM_FADE_NEAR, WATER_FFT_FOAM_FADE_FAR, pixel_footprint)));\n        }\n",
         locator: None,
     },
     ShaderSlot {
