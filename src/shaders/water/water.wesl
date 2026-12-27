@@ -277,7 +277,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
         @if(WATER_COAST) {
             if (open_coast) {
-                ctx.shore_edge = max(ctx.shore_edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern));
+                ctx.shore_edge = max(ctx.shore_edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern, vertical_depth));
                 ctx.shore_edge = max(ctx.shore_edge, coast_cliff_foam(coast_lap, ctx.p.xz));
             }
         }

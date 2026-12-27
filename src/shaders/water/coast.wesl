@@ -30,6 +30,12 @@ const COAST_CLIFF_FOAM_GAIN: f32 = 2.6;
 const COAST_CLIFF_REACH: f32 = 16.0;
 const COAST_CLAPOTIS_DECAY: f32 = 14.0;
 const COAST_REFRACT_RANGE: f32 = 40.0;
+const COAST_CREST_WINDOW_LO: f32 = 0.3;
+const COAST_CREST_WINDOW_MID: f32 = 0.9;
+const COAST_CREST_WINDOW_FALL: f32 = 1.8;
+const COAST_CREST_WINDOW_HI: f32 = 3.0;
+const COAST_WASH_WINDOW_LO: f32 = 0.35;
+const COAST_WASH_WINDOW_HI: f32 = 1.2;
 
 struct WaterCoast {
     swash_amplitude: f32,
@@ -245,12 +251,16 @@ fn coast_swash(wave: CoastWave) -> f32 {
     return lap + standing;
 }
 
-fn coast_surf_foam(wave: CoastWave, world_xz: vec2<f32>, pattern: f32) -> f32 {
+fn coast_surf_foam(wave: CoastWave, world_xz: vec2<f32>, pattern: f32, rest_depth: f32) -> f32 {
     let streak = value_noise_2d(world_xz * 0.35) + value_noise_2d(world_xz * 1.1) * 0.5;
     let phase = wave.phase + (streak - 0.75) * COAST_SWASH_WARP;
     let shape = coast_crest(phase, wave.skew);
-    let crest = pow(max(shape, 0.0), 6.0);
-    let wash = pow(max(-shape, 0.0), 8.0) * 0.5;
+    let crest_window =
+        smoothstep(COAST_CREST_WINDOW_LO, COAST_CREST_WINDOW_MID, rest_depth)
+        * (1.0 - smoothstep(COAST_CREST_WINDOW_FALL, COAST_CREST_WINDOW_HI, rest_depth));
+    let wash_window = 1.0 - smoothstep(COAST_WASH_WINDOW_LO, COAST_WASH_WINDOW_HI, rest_depth);
+    let crest = pow(max(shape, 0.0), 6.0) * crest_window;
+    let wash = pow(max(-shape, 0.0), 8.0) * 0.5 * wash_window;
     let bore = 1.0 + wave.skew * COAST_BREAK_GAIN;
     return clamp((crest + wash) * wave.band * (0.35 + 0.65 * pattern) * coast.foam_bands * bore, 0.0, 1.0);
 }
