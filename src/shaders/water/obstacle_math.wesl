@@ -10,6 +10,8 @@ const OBSTACLE_GRAVITY: f32 = 9.81;
 const OBSTACLE_BREAK_FLOOR: f32 = 0.3;
 const OBSTACLE_BREAK_GAIN: f32 = 3.8;
 const OBSTACLE_WAKE_SLOPE_GAIN: f32 = 1.5;
+const OBSTACLE_WAKE_SPEED_MIN: f32 = 0.35;
+const OBSTACLE_WAKE_FLOW_GAIN: f32 = 1.6;
 
 fn breaking_proxy(slope_length: f32, steepness: f32, ocean: bool) -> f32 {
     return slope_length * select(smoothstep(0.05, 0.3, steepness), 1.0, ocean);
@@ -72,8 +74,9 @@ fn rock_wake_foam(obs: vec4<f32>, velocity: vec2<f32>, water_y: f32, crest: f32)
     if (lee < 0.2) {
         return 0.0;
     }
+    let flow = max(crest - OBSTACLE_BREAK_FLOOR, (speed - OBSTACLE_WAKE_SPEED_MIN) * OBSTACLE_WAKE_FLOW_GAIN);
     let plume = (1.0 - smoothstep(0.0, OBSTACLE_WAKE_REACH, obs.x)) * smoothstep(0.2, 0.9, lee);
-    return clamp(plume * max(crest - OBSTACLE_BREAK_FLOOR, 0.0) * OBSTACLE_WAKE_SLOPE_GAIN, 0.0, 1.0);
+    return clamp(plume * flow * OBSTACLE_WAKE_SLOPE_GAIN, 0.0, 1.0);
 }
 
 fn rock_pillow_slope(obs: vec4<f32>, velocity: vec2<f32>) -> vec2<f32> {

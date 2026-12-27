@@ -281,7 +281,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
                 ctx.shore_edge = max(ctx.shore_edge, coast_cliff_foam(coast_lap, ctx.p.xz));
             }
         }
-        let foam_edge = clamp(max(max(ctx.shore_edge, ctx.crest_edge), max(ctx.river_edge, max(ctx.obstacle_edge, ctx.advected_foam))), 0.0, 1.0) * edge_fade;
+        let foam_core = clamp(max(max(ctx.shore_edge, ctx.crest_edge), max(ctx.river_edge, ctx.advected_foam)), 0.0, 1.0) * edge_fade;
+        let foam_edge = clamp(max(foam_core, ctx.obstacle_edge), 0.0, 1.0);
         ctx.foam = foam_surface_mask(foam_edge, ctx.pattern, water.foam_strength);
         ctx.veil = foam_subsurface(ctx.p.xz, foam_flow, water.time) * foam_edge;
         ctx.veil = clamp(max(ctx.veil, advected_aeration), 0.0, 1.0);

@@ -240,6 +240,14 @@ pub fn obstacle_bounds(obstacles: &[PlacedObstacle], margin: f32) -> (Vec2, Vec2
     (low - Vec2::splat(margin), high + Vec2::splat(margin))
 }
 
+fn obstacle_top(placed: &PlacedObstacle) -> f32 {
+    placed.center.y
+        + match placed.obstacle.shape {
+            ObstacleShape::Ellipsoid { radii } => radii.y.max(placed.obstacle.half_height),
+            _ => placed.obstacle.half_height,
+        }
+}
+
 pub fn bake_obstacle_field(obstacles: &[PlacedObstacle], spec: WorldGridSpec) -> ObstacleField {
     let count = (spec.resolution.x * spec.resolution.y) as usize;
     let mut data = vec![[f32::MAX, 0.0, 0.0, 0.0]; count];
@@ -252,14 +260,16 @@ pub fn bake_obstacle_field(obstacles: &[PlacedObstacle], spec: WorldGridSpec) ->
                 grad: Vec2::X,
                 crown: 0.0,
             };
+            let mut top = 0.0;
             for placed in obstacles {
                 let sample = placed.footprint(at);
                 if sample.distance < best.distance {
                     best = sample;
+                    top = obstacle_top(placed);
                 }
             }
             let crown = if best.distance < OBSTACLE_CROWN_BAND {
-                best.crown
+                top
             } else {
                 0.0
             };
@@ -448,8 +458,8 @@ mod tests {
             flank.distance
         );
         assert!(
-            (flank.crown - 1.0).abs() < 0.01,
-            "the wake band must carry the rock height, not the empty fill: {}",
+            (flank.crown - 2.5).abs() < 0.01,
+            "the wake band must carry the rock top, not the empty fill: {}",
             flank.crown
         );
     }
