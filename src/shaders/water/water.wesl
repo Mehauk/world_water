@@ -282,7 +282,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             ctx.pattern = foam_lace(ctx.p.xz, foam_flow, water.time, pixel_footprint);
         }
         if (bed_break > 0.0) {
-            let swell_gate = 0.25 + 0.75 * smoothstep(WATER_BREAK_SWELL_NEAR, WATER_BREAK_SWELL_FAR, swell_tilt);
+            let swell_gate = 0.45 + 0.55 * smoothstep(WATER_BREAK_SWELL_NEAR, WATER_BREAK_SWELL_FAR, swell_tilt);
             ctx.obstacle_edge = max(ctx.obstacle_edge, bed_break * swell_gate * (0.55 + 0.45 * ctx.pattern));
         }
         @if(WATER_COAST) {
