@@ -1,6 +1,6 @@
 import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_r};
 
-const FLOOD_FEATHER_DEPTH: f32 = 0.05;
+const FLOOD_FEATHER_DEPTH: f32 = 0.35;
 const FLOOD_HIDE_DEPTH: f32 = 0.05;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(117)
