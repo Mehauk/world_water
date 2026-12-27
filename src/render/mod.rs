@@ -224,7 +224,7 @@ impl Default for WaterParams {
         Self {
             time: 0.0,
             water_height: 0.0,
-            foam_width: 0.8,
+            foam_width: 0.6,
             foam_strength: 0.55,
             ripple_normal: 0.55,
             ripple_foam: 0.9,
