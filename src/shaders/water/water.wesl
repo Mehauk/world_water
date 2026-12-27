@@ -33,7 +33,7 @@ import package::shaders::water::waterfall::{boil_froth, cascade_amount, curtain_
 const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 const WATER_COAST_SLOPE_CEILING: f32 = 1.0;
 const WATER_CONE_RIM_GAIN: f32 = 1.0;
-const WATER_CONE_RIM_WIDTH: f32 = 0.1;
+const WATER_CONE_RIM_WIDTH: f32 = 0.15;
 const WATER_SKY_GAIN: f32 = 1.1;
 const WATER_BACKFACE_FOAM: f32 = 0.2;
 const WATER_SSS_GAIN: f32 = 0.5;
@@ -192,7 +192,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var tir: f32 = 0.0;
     var cone_rim: f32 = 0.0;
     if (!front) {
-        let ndv = max(dot(pbr_input.N, pbr_input.V), 0.0);
+        let ndv_wave = max(dot(pbr_input.N, pbr_input.V), 0.0);
+        let ndv = mix(ndv_wave, abs(dot(vec3<f32>(0.0, 1.0, 0.0), pbr_input.V)), 0.8);
         let eta = pbr_input.material.ior;
         let k = 1.0 - eta * eta * (1.0 - ndv * ndv);
         let near_critical = exp(-max(k, 0.0) / WATER_CONE_RIM_WIDTH);
