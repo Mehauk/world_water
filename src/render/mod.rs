@@ -268,7 +268,7 @@ impl Default for WaterDetail {
             detail_scale: 0.6,
             flow_scale: 0.25,
             flow_speed: 0.06,
-            flow_strength: 0.15,
+            flow_strength: 0.22,
             layer_ratio: 2.7,
             gradient_step: 0.25,
             blend_a: 0.75,
