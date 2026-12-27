@@ -301,7 +301,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
                 ctx.veil = clamp(ctx.veil + profile.w, 0.0, 1.0);
             }
             @if(WATER_ROCKS) {
-                let widen = waterfall_spray_widen(rock, ctx.p.y);
+                let widen = waterfall_spray_widen(rock, ctx.p.y, length(ctx.slope));
                 if (widen > 0.0) {
                     let splash = curtain_foam(chute, water.time, widen);
                     ctx.foam = clamp(max(ctx.foam, splash), 0.0, 1.0);

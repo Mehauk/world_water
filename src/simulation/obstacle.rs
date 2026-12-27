@@ -41,6 +41,7 @@ pub struct WaterObstacle {
 pub struct PlacedObstacle {
     pub center: Vec3,
     pub obstacle: WaterObstacle,
+    pub in_ocean: bool,
 }
 
 impl PlacedObstacle {
@@ -54,6 +55,7 @@ impl PlacedObstacle {
                     radii: Vec3::new(radius, half_height, radius),
                 },
             },
+            in_ocean: true,
         }
     }
 
@@ -384,7 +386,7 @@ pub fn splash_rocks(
     splashes.points.retain(|(_, until)| *until > now);
     splashes.cooldowns.resize(field.0.obstacles.len(), 0.0);
     for (index, placed) in field.0.obstacles.iter().enumerate() {
-        if now < splashes.cooldowns[index] {
+        if now < splashes.cooldowns[index] || !placed.in_ocean {
             continue;
         }
         let crown = placed.center.y + placed.obstacle.half_height;

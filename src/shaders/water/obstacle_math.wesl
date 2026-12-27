@@ -85,11 +85,12 @@ fn rock_pillow_slope(obs: vec4<f32>, velocity: vec2<f32>) -> vec2<f32> {
     return -obs.yz * height / OBSTACLE_PILLOW_REACH;
 }
 
-fn waterfall_spray_widen(obs: vec4<f32>, water_y: f32) -> f32 {
+fn waterfall_spray_widen(obs: vec4<f32>, water_y: f32, crest: f32) -> f32 {
     if (obs.x > 0.6 || water_y > obs.w + 0.5) {
         return 0.0;
     }
-    return 1.0 - smoothstep(0.0, 0.6, max(obs.x, 0.0));
+    let band = 1.0 - smoothstep(0.0, 0.6, max(obs.x, 0.0));
+    return band * smoothstep(OBSTACLE_BREAK_FLOOR, OBSTACLE_BREAK_FLOOR + 0.4, crest);
 }
 
 fn waterfall_thickness(obs: vec4<f32>, thickness: f32) -> f32 {
