@@ -30,7 +30,8 @@ fn curtain_foam(chute: vec2<f32>, time: f32, cascade: f32) -> f32 {
 }
 
 fn boil_ripple(chute: vec2<f32>, time: f32, plunge: f32) -> f32 {
-    let rings = sin(chute.y * BOIL_FREQ - time * BOIL_SPEED);
+    let turbulence = scrolling_fbm_2d(chute * 1.5, time * 0.4);
+    let rings = sin(chute.y * BOIL_FREQ - time * BOIL_SPEED + turbulence * 2.5);
     return clamp(rings, 0.0, 1.0) * plunge;
 }
 
