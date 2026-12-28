@@ -72,6 +72,7 @@ const WAKE_CHANNEL: f32 = 2.5;
 const WAKE_BOW_LIFT: f32 = 0.22;
 const WAKE_STERN_LIFT: f32 = 0.16;
 const WAKE_ROLLER_LIFT: f32 = 0.16;
+const WAKE_ROLLER_DECAY: f32 = 0.06;
 const WAKE_ROLLER_K_FLOOR: f32 = 0.45;
 const WAKE_CHURN_STEP: f32 = 0.15;
 const WAKE_CHURN_FOAM: f32 = 0.5;
@@ -261,10 +262,11 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
         let churn = scrolling_fbm_2d(p * 0.45, time);
         let channel = min(beam * 0.5 + arm * trail_along, beam * WAKE_CHANNEL);
         let roller = wake_roller(channel, trail_along, side, max(k, WAKE_ROLLER_K_FLOOR));
-        height = height + swell * edge * WAKE_ROLLER_LIFT * roller.x;
+        let roller_lift = swell * edge * WAKE_ROLLER_LIFT * exp(-trail_along * WAKE_ROLLER_DECAY);
+        height = height + roller_lift * roller.x;
         slope = slope
-            - track * (swell * edge * WAKE_ROLLER_LIFT * roller.y)
-            + wake_perp(track) * (swell * edge * WAKE_ROLLER_LIFT * roller.z);
+            - track * (roller_lift * roller.y)
+            + wake_perp(track) * (roller_lift * roller.z);
 
         let arm_wedge = beam * 0.5 + arm * trail_along;
         let arm_glow = head.gain * drive * run * head.chop * WAKE_DIVER_LIFT * fade * sternward * edge;
