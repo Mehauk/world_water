@@ -43,20 +43,25 @@ const DETAIL_FAST_FADE_NEAR: f32 = 70.0;
 const DETAIL_FAST_FADE_FAR: f32 = 240.0;
 const DETAIL_SLOW_FADE_NEAR: f32 = 70.0;
 const DETAIL_SLOW_FADE_FAR: f32 = 260.0;
+const DETAIL_SLOW_FAR_PLATEAU: f32 = 1.5;
+const DETAIL_SLOW_RISE_NEAR: f32 = 260.0;
+const DETAIL_SLOW_RISE_FAR: f32 = 420.0;
+const DETAIL_SLOW_PIXELS: f32 = 2.0;
 
 fn detail_slope(p: vec2<f32>, time: f32, distance: f32) -> vec2<f32> {
     let scrolled = p * detail.detail_scale + detail_flow(p, time);
     let travel = detail.drift * time;
     let ratio = max(detail.layer_ratio, 1.01);
     let finer = ratio * ratio;
-    let slow = noise_gradient(scrolled - travel * 2.0, detail.gradient_step) * detail.blend_a;
-    let fast = noise_gradient(scrolled * ratio + travel, detail.gradient_step / ratio) * detail.blend_b * ratio;
     let footprint = max(length(fwidth(p)), 0.01);
+    let slow_mult = min(1.0, 1.0 / max(footprint * DETAIL_SLOW_PIXELS * detail.detail_scale, 1.0e-4));
+    let slow = noise_gradient((scrolled - travel * 2.0) * slow_mult, detail.gradient_step * slow_mult) * detail.blend_a * slow_mult;
+    let fast = noise_gradient(scrolled * ratio + travel, detail.gradient_step / ratio) * detail.blend_b * ratio;
     let fine_freq = min(finer, 1.0 / max(footprint * DETAIL_FINE_PIXELS * detail.detail_scale, 1.0e-4));
     let fine = noise_gradient(scrolled * fine_freq - travel * DETAIL_FINE_TRAVEL, detail.gradient_step / fine_freq) * DETAIL_FINE_WEIGHT * fine_freq;
     let fast_fade = 1.0 - smoothstep(DETAIL_FAST_FADE_NEAR, DETAIL_FAST_FADE_FAR, distance);
     let fine_fade = 1.0 - smoothstep(DETAIL_FINE_FADE_NEAR, DETAIL_FINE_FADE_FAR, distance);
-    let slow_fade = 1.0 - smoothstep(DETAIL_SLOW_FADE_NEAR, DETAIL_SLOW_FADE_FAR, distance);
+    let slow_fade = 1.0 - smoothstep(DETAIL_SLOW_FADE_NEAR, DETAIL_SLOW_FADE_FAR, distance) + DETAIL_SLOW_FAR_PLATEAU * smoothstep(DETAIL_SLOW_RISE_NEAR, DETAIL_SLOW_RISE_FAR, distance);
     return slow * slow_fade + fast * fast_fade + fine * fine_fade;
 }
 
