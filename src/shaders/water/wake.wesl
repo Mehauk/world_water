@@ -70,6 +70,7 @@ const WAKE_WEB_SEAM: f32 = 0.5;
 const WAKE_WEB_DRIFT: f32 = 0.35;
 const WAKE_CHANNEL: f32 = 2.5;
 const WAKE_BOW_LIFT: f32 = 0.22;
+const WAKE_BOW_FOAM: f32 = 0.55;
 const WAKE_STERN_LIFT: f32 = 0.16;
 const WAKE_ROLLER_LIFT: f32 = 0.16;
 const WAKE_ROLLER_DECAY: f32 = 0.06;
@@ -184,6 +185,9 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
     var slope = -stem_dir * stem_glow * (WAKE_BOW_LIFT * bow.y + WAKE_STERN_LIFT * stern.y)
         + stem_side * stem_glow * (WAKE_BOW_LIFT * bow.z + WAKE_STERN_LIFT * stern.z);
     var foam = 0.0;
+    let bow_band = 1.0 - smoothstep(beam * 0.5, beam * 3.0, abs(ahead - head.length * 0.5));
+    let athwart_fall = athwart / (beam * 0.9);
+    foam = stem_glow * WAKE_BOW_FOAM * exp(-athwart_fall * athwart_fall) * bow_band;
 
     let last = head.first + min(head.count, WAKE_NODES_PER_HEAD) - 1u;
     var along = 0.0;
