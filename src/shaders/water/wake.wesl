@@ -74,6 +74,7 @@ const WAKE_STERN_LIFT: f32 = 0.16;
 const WAKE_ROLLER_LIFT: f32 = 0.16;
 const WAKE_ROLLER_K_FLOOR: f32 = 0.45;
 const WAKE_CHURN_STEP: f32 = 0.15;
+const WAKE_CHURN_FOAM: f32 = 0.5;
 const WAKE_DIVER_LIFT: f32 = 0.22;
 const WAKE_CHURN_SLOPE: f32 = 0.25;
 const WAKE_HEADS: u32 = 4u;
@@ -276,6 +277,9 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
         let band = beam * (0.3 + 0.03 * min(age, head.lifetime)) * head.width;
         let core = exp(-(side / band) * (side / band)) * lace * (0.5 + churn);
         foam = foam + clamp(core * glow * edge * WAKE_FOAM_GAIN, 0.0, 1.0);
+
+        let near_stern = 1.0 - smoothstep(stern_at, stern_at + beam * 3.5, along);
+        foam = foam + clamp(0.45 + churn, 0.0, 1.0) * near_stern * glow * edge * WAKE_CHURN_FOAM;
 
         let churn_x = scrolling_fbm_2d(p * 0.45 + vec2<f32>(WAKE_CHURN_STEP, 0.0), time);
         let churn_z = scrolling_fbm_2d(p * 0.45 + vec2<f32>(0.0, WAKE_CHURN_STEP), time);
