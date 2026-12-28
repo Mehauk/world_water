@@ -281,7 +281,9 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
         foam = foam + exp(-skirt * skirt) * arm_glow * WAKE_ARM_FOAM_GAIN * WAKE_FOAM_GAIN * lace;
 
         let band = beam * (0.3 + 0.03 * min(age, head.lifetime)) * head.width;
-        let core = exp(-(side / band) * (side / band)) * lace * (0.5 + churn);
+        let age_frac = clamp(age / head.lifetime, 0.0, 1.0);
+        let tear = mix(1.0, smoothstep(0.25, 0.85, churn), age_frac);
+        let core = exp(-(side / band) * (side / band)) * lace * (0.5 + churn) * tear;
         foam = foam + clamp(core * glow * edge * WAKE_FOAM_GAIN, 0.0, 1.0);
 
         let near_stern = 1.0 - smoothstep(stern_at, stern_at + beam * 3.5, along);
