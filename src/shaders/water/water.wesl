@@ -6,6 +6,7 @@ import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
 import bevy_pbr::render::view_transformations::{depth_ndc_to_view_z, frag_coord_to_uv};
 import bevy_pbr::prepass::utils::prepass_depth;
 import bevy_shader_kit::shaders::math::normal::tilt_normal;
+import bevy_shader_kit::shaders::noise::value2d::value_noise_2d;
 import bevy_shader_kit::shaders::sdf::volume::volume_sample_world;
 import package::shaders::water::body::{body_sdf, body_volume};
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern, seabed_caustics};
@@ -290,6 +291,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
                 ctx.shore_edge = max(ctx.shore_edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern, vertical_depth));
                 ctx.shore_edge = max(ctx.shore_edge, coast_cliff_foam(coast_lap, ctx.p.xz));
             }
+        }
+        if (ctx.shore_edge > 0.0) {
+            let tear_field = value_noise_2d(ctx.p.xz * 0.22 + vec2<f32>(water.time * 0.01, 0.0));
+            ctx.shore_edge = ctx.shore_edge * (0.25 + 0.75 * smoothstep(0.3, 0.8, tear_field));
         }
         let foam_core = clamp(max(max(ctx.shore_edge, ctx.crest_edge), max(ctx.river_edge, ctx.advected_foam)), 0.0, 1.0) * edge_fade;
         let foam_edge = clamp(max(foam_core, ctx.obstacle_edge), 0.0, 1.0);
