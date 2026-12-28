@@ -62,7 +62,7 @@ var<uniform> wakes: WakeSet;
 const WAKE_GRAVITY: f32 = 9.81;
 const WAKE_MARGIN: f32 = 8.0;
 const WAKE_ARM_BAND: f32 = 2.0;
-const WAKE_ARM_FOAM: f32 = 3.5;
+const WAKE_ARM_FOAM: f32 = 4.0;
 const WAKE_ARM_FOAM_GAIN: f32 = 1.7;
 const WAKE_FOAM_GAIN: f32 = 1.1;
 const WAKE_WEB_SCALE: vec2<f32> = vec2<f32>(0.9, 1.7);
@@ -77,6 +77,7 @@ const WAKE_ROLLER_DECAY: f32 = 0.06;
 const WAKE_ROLLER_K_FLOOR: f32 = 0.45;
 const WAKE_CHURN_STEP: f32 = 0.15;
 const WAKE_CHURN_FOAM: f32 = 0.5;
+const WAKE_STEM_DECAY: f32 = 0.045;
 const WAKE_DIVER_LIFT: f32 = 0.22;
 const WAKE_CHURN_SLOPE: f32 = 0.25;
 const WAKE_HEADS: u32 = 4u;
@@ -262,7 +263,7 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
             p * WAKE_WEB_SCALE + vec2<f32>(time * WAKE_WEB_DRIFT, 0.0),
             WAKE_WEB_SEAM,
         );
-        let lace = 0.45 + 0.55 * web;
+        let lace = 0.62 + 0.38 * web;
         let churn = scrolling_fbm_2d(p * 0.45, time);
         let channel = min(beam * 0.5 + arm * trail_along, beam * WAKE_CHANNEL);
         let roller = wake_roller(channel, trail_along, side, max(k, WAKE_ROLLER_K_FLOOR));
@@ -280,10 +281,10 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
         let skirt = (abs(side) - arm_wedge) / WAKE_ARM_FOAM;
         foam = foam + exp(-skirt * skirt) * arm_glow * WAKE_ARM_FOAM_GAIN * WAKE_FOAM_GAIN * lace;
 
-        let band = beam * (0.3 + 0.03 * min(age, head.lifetime)) * head.width;
+        let band = beam * (0.22 + 0.018 * min(age, head.lifetime)) * head.width;
         let age_frac = clamp(age / head.lifetime, 0.0, 1.0);
         let tear = mix(1.0, smoothstep(0.25, 0.85, churn), age_frac);
-        let core = exp(-(side / band) * (side / band)) * lace * (0.5 + churn) * tear;
+        let core = exp(-(side / band) * (side / band)) * exp(-trail_along * WAKE_STEM_DECAY) * lace * (0.5 + churn) * tear;
         foam = foam + clamp(core * glow * edge * WAKE_FOAM_GAIN, 0.0, 1.0);
 
         let near_stern = 1.0 - smoothstep(stern_at, stern_at + beam * 3.5, along);
