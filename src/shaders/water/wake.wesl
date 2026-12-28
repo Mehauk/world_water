@@ -303,8 +303,14 @@ fn wake_surge_effects(surge: WakeSurge, p: vec2<f32>, time: f32) -> vec4<f32> {
     }
     let off = p - surge.position;
     let reach = surge.beam * SURGE_REACH;
-    if (dot(off, off) > reach * reach) {
+    let off2 = dot(off, off);
+    let reach2 = reach * reach;
+    if (off2 > reach2) {
         return vec4<f32>(0.0);
+    }
+    var reach_fade = 1.0;
+    if (off2 > reach2 * 0.49) {
+        reach_fade = 1.0 - smoothstep(reach * 0.7, reach, sqrt(off2));
     }
     let dir = wake_unit(surge.direction);
     let behind = -dot(off, dir);
@@ -322,7 +328,7 @@ fn wake_surge_effects(surge: WakeSurge, p: vec2<f32>, time: f32) -> vec4<f32> {
     let lift = glow * SURGE_LIFT;
     let slope = -dir * (arc.y * lift) + wake_perp(dir) * (arc.z * lift);
     let foam = arc.x * glow * SURGE_FOAM * (0.45 + 0.55 * lace);
-    return vec4<f32>(arc.x * lift, slope.x, slope.y, min(foam, 1.0));
+    return vec4<f32>(arc.x * lift, slope.x, slope.y, min(foam, 1.0)) * reach_fade;
 }
 
 fn wake_effects(p: vec2<f32>, time: f32) -> vec4<f32> {
