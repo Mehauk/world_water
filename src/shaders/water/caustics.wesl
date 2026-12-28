@@ -55,6 +55,6 @@ fn seabed_caustics(
     let b = caustic_pattern_at(base - shift, time, caustics.scale, caustics.speed, caustics.sharpness);
     let focus = smoothstep(0.0, CAUSTIC_FOCUS_DEPTH, vertical_depth) * exp(-extinction * optical_depth);
     let shadow = smoothstep(0.0, CAUSTIC_SHADOW_LUMA, dot(seabed, vec3<f32>(0.333)));
-    let mottle = 0.55 + 0.9 * value_noise_2d(base * 0.13 + vec2<f32>(time * 0.05, -time * 0.04));
+    let mottle = 0.15 + 1.7 * smoothstep(0.35, 0.8, value_noise_2d(base * 0.13 + vec2<f32>(time * 0.05, -time * 0.04)));
     return pow(vec3<f32>(r, g, b), vec3<f32>(1.5)) * focus * shadow * caustics.strength * mottle;
 }
