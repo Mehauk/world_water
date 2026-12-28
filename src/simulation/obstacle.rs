@@ -363,6 +363,7 @@ pub const ROCK_SPLASH_REACH: f32 = 0.5;
 pub const ROCK_SPLASH_PERIOD: f32 = 1.7;
 pub const ROCK_SPLASH_LIFE: f32 = 0.9;
 pub const ROCK_SPLASH_PERIOD_SPREAD: f32 = 0.4;
+const ROCK_SPLASH_WASH_ENERGY: f32 = 0.6;
 
 fn splash_stagger(index: usize, now: f32) -> f32 {
     ((index as f32 * 0.6180339887 + now * 1.7341575).fract() - 0.5) * 2.0
@@ -395,6 +396,9 @@ pub fn splash_rocks(
     let now = time.elapsed_secs();
     splashes.points.retain(|(_, until)| *until > now);
     splashes.cooldowns.resize(field.0.obstacles.len(), 0.0);
+    if sea.effective_wave_energy() < ROCK_SPLASH_WASH_ENERGY {
+        return;
+    }
     for (index, placed) in field.0.obstacles.iter().enumerate() {
         if now < splashes.cooldowns[index] || !placed.in_ocean {
             continue;
@@ -533,6 +537,50 @@ mod tests {
             "a washed crown throws more spray than a dry one: {washing} vs {dry}"
         );
         assert!(dry > 0.0);
+    }
+
+    fn splash_app(sea: SeaState) -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(20),
+            ))
+            .insert_resource(sea)
+            .init_resource::<RippleField>()
+            .init_resource::<RockSplashes>()
+            .add_systems(Update, splash_rocks);
+        let rock = PlacedObstacle::new(vec3(0.0, 0.2, 0.0), 1.5, 0.8);
+        let field = bake_obstacle_field(&[rock], obstacle_spec(&[rock], 0.5));
+        app.insert_resource(field);
+        app
+    }
+
+    #[test]
+    fn calm_water_never_rings_a_waterline_boulder() {
+        let mut app = splash_app(SeaState::default());
+        for _ in 0..40 {
+            app.update();
+        }
+        assert!(
+            app.world().resource::<RippleField>().waves.is_empty(),
+            "a calm sea laps its boulders instead of ringing them"
+        );
+    }
+
+    #[test]
+    fn a_storm_rings_the_boulders_the_sea_washes() {
+        let mut app = splash_app(SeaState {
+            wave_energy: 1.0,
+            sea_level: 0.4,
+            ..SeaState::default()
+        });
+        for _ in 0..40 {
+            app.update();
+        }
+        assert!(
+            !app.world().resource::<RippleField>().waves.is_empty(),
+            "a washing storm must still throw splash rings"
+        );
     }
 
     #[test]
