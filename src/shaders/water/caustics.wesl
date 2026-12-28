@@ -1,3 +1,4 @@
+import bevy_shader_kit::shaders::noise::value2d::value_noise_2d;
 import bevy_shader_kit::shaders::optics::refraction::snell_refract;
 import package::shaders::water::caustics_core::caustic_pattern_at;
 import package::shaders::water::optics_types::WaterOptics;
@@ -54,5 +55,6 @@ fn seabed_caustics(
     let b = caustic_pattern_at(base - shift, time, caustics.scale, caustics.speed, caustics.sharpness);
     let focus = smoothstep(0.0, CAUSTIC_FOCUS_DEPTH, vertical_depth) * exp(-extinction * optical_depth);
     let shadow = smoothstep(0.0, CAUSTIC_SHADOW_LUMA, dot(seabed, vec3<f32>(0.333)));
-    return pow(vec3<f32>(r, g, b), vec3<f32>(1.5)) * focus * shadow * caustics.strength;
+    let mottle = 0.55 + 0.9 * value_noise_2d(base * 0.13 + vec2<f32>(time * 0.05, -time * 0.04));
+    return pow(vec3<f32>(r, g, b), vec3<f32>(1.5)) * focus * shadow * caustics.strength * mottle;
 }
